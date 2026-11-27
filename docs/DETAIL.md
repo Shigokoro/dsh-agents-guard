@@ -135,6 +135,14 @@ Recall-first recognition accepts one embedded safe `agents_index` call in a read
 
 `agents_check` is projected only when `add` is exactly one safe `run_code` call. Calling `add` and `status` in the same program does not project the add because the host sees one outer `run_code` result, not the nested calls. The tool description states this boundary; the ledger semantics are unchanged.
 
+## 0.8.11 state reliability
+
+- `mergeTaskState` keeps one deliberate asymmetry: a closed live task always wins, because closing is an explicit act and a stale `active` projection must not revive it; a closed projection wins only when `projectedSeq >= liveSeq`. Equal sequences and missing sequences prefer `closed` instead of guessing.
+- `codeWriteTargets` reads only write-shaped lines (`writeFileSync`, `writeFile`, `appendFile`, `mkdir`, `rmSync`, `unlink`, `rename`, `copyFile`, `createWriteStream`, `tools.write`/`tools.edit`) and `file_path:`/`path:`/`filename:` lines. A destination held in a variable stays unresolved; URLs are ignored.
+- `decideTask` checks every literal target with the existing scope/exclusion messages. With no target, `taskUnresolvedTarget` decides: `deny` blocks `run_code` only (other mutating tools take opaque commands, so a hard deny there would stop normal work without closing a hole), `warn` (default) allows and records a warning, `allow` stays silent.
+- `agents_memory` reports the 2000ms timeout as `pending: true` plus `writeId`; the note says the write was not cancelled and to check the index before re-adding the entry. `ok` stays false because nothing was confirmed durable, but the wording no longer claims a failure.
+- `writeIndex` writes a unique temp file next to the index and renames it into place; a failure removes the temp file, so the previous index is never truncated.
+- `forgetSession` drops every per-session map/set on `session/end`, `session/close` and `session/dispose`; `agents_guard_dev` status exposes `cacheSessions` so the cleanup has an assertion, not just a comment.
 ## 0.8.10 output-schema conformance
 
 `agents_memory` declared `file` and `error` as strings in its output schema but returned `file: null` and `error: null` on the success path, so the host rejected the whole result with `tool "agents_memory" returned invalid output: "value.error" must be a string`. Every call to the tool failed, even though the entry itself had been written and the memory closure worked.

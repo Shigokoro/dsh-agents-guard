@@ -1,10 +1,11 @@
-# 未验证声明（0.8.10）
+# 未验证声明（0.8.11）
 
-> 本文件是 0.8.10 源码的显式未验证声明。它不是安全认证，也不代表所有声明都经过独立复现。
-> 适用范围：dsh-agents-guard 0.8.10；审查包与验证报告见 `docs/REVIEW-0.8.1-20261122.md`；真实会话 live 证据见 `docs/LIVE-TEST-2026-11-22.md`。
+> 本文件是 0.8.11 源码的显式未验证声明。它不是安全认证，也不代表所有声明都经过独立复现。
+> 适用范围：dsh-agents-guard 0.8.11；审查包与验证报告见 `docs/REVIEW-0.8.1-20261122.md`；真实会话 live 证据见 `docs/LIVE-TEST-2026-11-22.md`。
 
 ## 已验证
 
+- 0.8.11 状态可靠性单测（2026-11-28）：`mergeTaskState` 的四类冲突（陈旧 closed + 新 active、新 closed + 旧 active、同序不同状态、缺序号）按「live 关闭优先、closed 投影仅在序号不落后时生效」通过；`codeWriteTargets` 对写形态行命中、对变量目标与写行之外的路径字面量返回空、跳过 URL；`decideTask` 的 in-scope 字面量放行、out-of-scope 字面量拒绝、未解析目标在 `warn` 下放行并带 1 条 warning、在 `deny` 下拒绝、在 `allow` 下静默；原子写在成功时不留下 `.tmp-*`、在 rename 失败时返回字符串 `error`、清理临时文件且不写出半截文件；`session/end` 后 `agents_guard_dev` 的 `cacheSessions` 为空。`npm run check` 与 `npm test` 全绿。
 - `npm run check`：exit 0。
 - `npm test`：exit 0；`core tests passed`、`guard tests passed`、`client tests passed`。
 - 设置页分组渲染测试：用最小 React stand-in 实际渲染四个功能组、独立开发者区、关闭状态和组内数值项；这不是浏览器点击测试。
@@ -63,6 +64,11 @@
 15. **代码改动的热加载**：0.8.8 已取得实测反例（磁盘 0.8.8、运行实例仍报 0.8.7，见「已验证」中 0.8.8 代码热加载反例）。仍未验证的是：除重启 DSH 外，是否存在更轻量的重挂载入口（例如关闭再启用该 bundle 条目）能让新代码生效。
 16. **`run_code` 的 task scope 缺口**：`taskPathOf` 只读取 `file_path` / `path` / `filename`，带写入的 `run_code` 目标为空，`decideTask` 因此跳过 scope 与 exclusion 检查（`lib/core.mjs:2421`）。这是已确证的边界，本轮按范围约束未修；`run_code` 的实际写入不受任务范围审计。
 17. **0.8.10 的 live 成功调用**：修复只在容器内验证。0.8.9 在真实会话里对 `agents_memory` 的失败已实测（`"value.error" must be a string`）；修复后是否真能返回 `ok: true`、`persisted: true`，需要热加载后的真实调用确认。
+
+18. **0.8.11 的真实重启五场景**：仍只在测试容器里用投影与 `mergeTaskState` 复现。真实 DSH 重启后逐条核对 proposed/active/closed/旧任务/liveTasks 丢失，等待用户重启后补做。
+19. **0.8.11 的 pending 分支**：`pending: true` 只在代码路径与输出 schema 上成立；单测没有制造一次真实超时（2000ms 内未完成）的写盘，所以「超时后仍能落盘」与 note 的真实体感未验证。
+20. **`codeWriteTargets` 的误判边界**：它按写形态行提取字面量；写行上属于其他用途的路径字符串（例如日志模板、测试夹具路径）可能被当成目标。默认 `warn` 下只记警告，`deny` 模式下可能误拒。误报率没有统计。
+21. **`taskUnresolvedTarget` 的设置页入口**：目前只进了 Config schema 与核心判定，设置页 UI 没有对应控件；改值要走 profile/条目 config 或合法 settings API。
 
 ## 复现
 

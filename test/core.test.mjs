@@ -5,6 +5,7 @@ import {
   buildRiskReviewPrompt,
   codeAsksUser,
   codeIsReadOnly,
+  codeWriteTargets,
   codeVerifies,
   safeRunCodeCall,
   embeddedToolCalls,
@@ -1174,5 +1175,47 @@ assert.equal(handoffCall && handoffCall.name, "agents_handoff", "a single agents
   assert.equal(mergeTaskState(mkTask('t-old', 'active', 3), mkTask('t-new', 'active', 9)).id, 't-new', 'a newer active task must replace the older live task');
   assert.equal(mergeTaskState(mkTask('t-old2', 'active', 9), mkTask('t-new2', 'proposed', 4)).id, 't-old2', 'an older proposal must not replace the active task');
   assert.equal(mergeTaskState(mkTask('t5', 'proposed', 3), mkTask('t5', 'active', 4)).status, 'active', 'a confirmed task must upgrade the live proposal');
+}
+
+// 0.8.11: a stale closed projection must not bury a newer live task, and a live
+// close must still win over any older active projection.
+{
+  const mk = (id, status, seq) => ({ id, goal: id, scope: ['G:/work'], exclusions: [], status, sourceSeq: seq, confirmedSeq: seq, updatedSeq: seq });
+  assert.equal(mergeTaskState(mk('t-a', 'active', 9), mk('t-a', 'closed', 5)).status, 'active', 'a stale closed projection must not bury a newer live task');
+  assert.equal(mergeTaskState(mk('t-b', 'active', 5), mk('t-b', 'closed', 9)).status, 'closed', 'a newer closed projection must still close the task');
+  assert.equal(mergeTaskState(mk('t-c', 'closed', 4), mk('t-c', 'active', 8)).status, 'closed', 'a live close must not be revived by a newer active projection');
+  assert.equal(mergeTaskState(mk('t-d', 'active', 7), mk('t-d', 'closed', 7)).status, 'closed', 'an equal sequence must prefer closed instead of guessing');
+  assert.equal(mergeTaskState(mk('t-e', 'proposed', 0), mk('t-gone', 'closed', 0)).status, 'closed', 'a missing sequence must still prefer closed');
+}
+
+// 0.8.11: run_code write targets come from the code, and only from write-shaped lines.
+{
+  assert.deepEqual(codeWriteTargets("await fs.writeFileSync('G:/proj/out.txt', data);"), ['G:/proj/out.txt']);
+  assert.deepEqual(codeWriteTargets("await tools.write({ file_path: 'G:/proj/a.txt' });"), ['G:/proj/a.txt']);
+  assert.deepEqual(codeWriteTargets("const target = 'G:/proj/out.txt';\nawait fs.writeFileSync(target, data);"), [], 'a variable destination stays unresolved instead of becoming a wrong target');
+  assert.deepEqual(codeWriteTargets("const cfg = '/etc/app.conf';\nconst url = 'https://example.com/a/b';"), [], 'path-like literals outside a write are not targets');
+  assert.deepEqual(codeWriteTargets("await fs.writeFileSync('https://example.com/x', body);"), [], 'URLs are not filesystem targets');
+}
+
+// 0.8.11: an unresolved run_code target follows taskUnresolvedTarget (default warn).
+{
+  const task = { id: 'task-policy', goal: 'scope', scope: ['G:/work'], exclusions: ['G:/work/private'], status: 'active', sourceSeq: 3, confirmedSeq: 3, updatedSeq: 3 };
+  const state = emptyState({ cwd: 'G:/work' });
+  state.task = task;
+  const run = (code, config) => decideTask({ state, toolName: 'run_code', code, config: Object.assign({ taskGate: true }, config) });
+  assert.equal(run("await fs.writeFileSync('G:/work/ok.txt', data);").allow, true, 'an in-scope literal target must pass');
+  const outside = run("await fs.writeFileSync('G:/other/x.txt', data);");
+  assert.equal(outside.allow, false, 'an out-of-scope literal target must be denied');
+  assert.match(outside.reason, /outside the active task scope/);
+  const unresolved = run("const target = process.argv[2];\nawait fs.writeFileSync(target, data);");
+  assert.equal(unresolved.allow, true, 'the default warn policy allows an unresolved target');
+  assert.equal(unresolved.warnings.length, 1);
+  assert.match(unresolved.warnings[0], /cannot be resolved/);
+  const denied = run("const target = process.argv[2];\nawait fs.writeFileSync(target, data);", { taskUnresolvedTarget: 'deny' });
+  assert.equal(denied.allow, false, 'the deny policy blocks an unresolved target');
+  assert.match(denied.reason, /cannot be resolved/);
+  const silent = run("const target = process.argv[2];\nawait fs.writeFileSync(target, data);", { taskUnresolvedTarget: 'allow' });
+  assert.equal(silent.allow, true);
+  assert.equal(silent.warnings, undefined, 'the allow policy stays silent');
 }
 console.log("core tests passed");

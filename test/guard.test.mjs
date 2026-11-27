@@ -402,4 +402,47 @@ assert.ok(liveHarness.getGuard()({ name: 'write', agent: { id: 's1' }, arguments
   projected.task.status = 'closed';
   assert.ok(gateFor('C:/work/projected/x.txt'), 'a closed projected task must not authorize writes');
 }
+
+// 0.8.11: the index is replaced atomically, and a failed write leaves no temp file.
+{
+  const root = await fsp.mkdtemp(path.join(process.cwd(), '.tmp-guard-atomic-'));
+  const hAtomic = harness({ pressureTokens: 10000, contextWindow: 100000, state: makeState(), sessionId: 's-atomic' });
+  await apply(hAtomic.ctx, { indexRoot: root, writeIndex: true });
+  const memoryTool = hAtomic.getTools().agents_memory;
+  assert.equal(memoryTool.output.schema.properties.pending.type, 'boolean', 'pending must be declared in the output schema');
+  assert.equal(memoryTool.output.schema.properties.writeId.type, 'string', 'writeId must be declared in the output schema');
+  const first = await memoryTool.execute({ action: 'add', kind: 'decision', text: 'atomic write works' }, { agent: { id: 's-atomic' } });
+  assert.equal(first.persisted, true, 'a normal write must persist');
+  assert.equal(first.pending, undefined, 'a settled write must not report pending');
+  assert.equal(typeof first.writeId, 'string', 'a write must expose its id so a retry can be recognised');
+  const dir = path.join(root, 's-atomic');
+  const indexPath = path.join(dir, 'AGENT_CONTEXT_INDEX.md');
+  let entries = await fsp.readdir(dir);
+  assert.deepEqual(entries.filter((name) => name.includes('.tmp-')), [], 'a successful write must not leave temp files');
+  const written = await fsp.readFile(indexPath, 'utf8');
+  assert.match(written, /atomic write works/);
+  await fsp.rm(indexPath, { force: true });
+  await fsp.mkdir(indexPath);
+  const failed = await memoryTool.execute({ action: 'add', kind: 'open', text: 'rename must fail' }, { agent: { id: 's-atomic' } });
+  assert.equal(failed.ok, false, 'a failed rename must not report success');
+  assert.equal(typeof failed.error, 'string', 'a failure must surface a string error');
+  entries = await fsp.readdir(dir);
+  assert.deepEqual(entries.filter((name) => name.includes('.tmp-')), [], 'a failed write must clean up its temp file');
+  const stillDir = await fsp.stat(indexPath);
+  assert.equal(stillDir.isDirectory(), true, 'a failed atomic write must not leave a partial file behind');
+  await fsp.rm(root, { recursive: true, force: true });
+}
+
+// 0.8.11: ending a session drops every per-session runtime cache.
+{
+  const hCache = harness({ pressureTokens: 10000, contextWindow: 100000, state: makeState(), sessionId: 's-cache' });
+  await apply(hCache.ctx, { developerMode: true, writeIndex: false });
+  const dev = hCache.getTools().agents_guard_dev;
+  await hCache.getTools().agents_memory.execute({ action: 'add', kind: 'open', text: 'cache probe' }, { agent: { id: 's-cache' } });
+  const before = await dev.execute({ action: 'status' }, { agent: { id: 's-cache' } });
+  assert.ok(before.status.cacheSessions.includes('s-cache'), 'a tool call must register the session in the runtime caches');
+  hCache.getHandlers()['session/event'](hCache.getSession(), { type: 'session/end' });
+  const after = await dev.execute({ action: 'status' }, { agent: { id: 's-cache' } });
+  assert.deepEqual(after.status.cacheSessions, [], 'ending a session must drop every per-session cache');
+}
 console.log('guard tests passed');

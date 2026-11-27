@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.8.11
+
+- Add `taskUnresolvedTarget` (`allow|warn|deny`, default `warn`). A mutating `run_code` call used to skip the scope and exclusion check whenever no `file_path`/`path`/`filename` was present, because the destination sits inside `code`. `decideTask` now extracts the write targets it can see and flags the rest: `deny` blocks `run_code` with an unresolved target, `warn` (default) allows it and records a warning, `allow` stays silent. Other mutating tools keep passing in every mode because their commands are opaque by nature.
+- Add `codeWriteTargets`: only literals on write-shaped lines (`writeFileSync`, `writeFile`, `mkdir`, `rmSync`, `rename`, `copyFile`, `createWriteStream`, `tools.write`/`tools.edit`) or on `file_path:`/`path:`/`filename:` lines count. A destination held in a variable stays unresolved instead of becoming a wrong target, and URLs are ignored.
+- Fix `mergeTaskState` conflict handling: a closed live task still wins (no resurrection from a stale `active` projection), but a `closed` projection now wins only when its sequence is not older than the live task's; ties and missing sequences prefer `closed` instead of guessing.
+- `agents_memory` reports a 2000ms write timeout as `pending: true` with a `writeId`, and the note now says the write was not cancelled and to check the index before re-adding the entry. The old text called it a failure, which invited a duplicate retry.
+- Index writes are atomic: the merged document goes to a unique temp file next to the target and is renamed into place. A failed write removes the temp file and leaves the previous index readable instead of truncating it.
+- Add one session lifecycle cleanup: `session/end`, `session/close` and `session/dispose` drop every per-session map and set (`liveTasks`, `liveHandoffs`, `persistedHandoffs`, `injected`, `lastCardHash`, `lastInjectedCompressions`, `lastReasoningNotice`, `lastRiskNotice`, `riskReviews`, `runtimeMemory`, `writeQueues`, `persistedErrors`, `persistedLoaded`) without touching the index or continuity files. `agents_guard_dev` status reports `cacheSessions` so the cleanup is observable.
+- Schema: `taskUnresolvedTarget` added to the config schema; `pending` and `writeId` added to the `agents_memory` output schema.
+- Regressions: four `mergeTaskState` conflict cases, the three `taskUnresolvedTarget` policies plus an out-of-scope literal, `codeWriteTargets` positive and negative cases, an atomic-write failure injection that asserts no temp file and no partial target, and a cache-cleanup assertion through the dev status.
+- Version bumped to 0.8.11.
 ## 0.8.10
 
 - Fix `agents_memory` returning values the host rejects. The success path returned `file: null` and `error: null`, but the tool output schema declares both as strings, so every successful call failed with `tool "agents_memory" returned invalid output: "value.error" must be a string`. The payload is now built without those keys and they are added only when the write reported a path or an error.
