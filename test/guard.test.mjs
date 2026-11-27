@@ -445,4 +445,80 @@ assert.ok(liveHarness.getGuard()({ name: 'write', agent: { id: 's1' }, arguments
   const after = await dev.execute({ action: 'status' }, { agent: { id: 's-cache' } });
   assert.deepEqual(after.status.cacheSessions, [], 'ending a session must drop every per-session cache');
 }
+// 0.8.11: an in-flight index write survives a session end, and the queue entry is dropped
+// as soon as the write settles (the queue exists only to serialise one index file).
+{
+  const queueRoot = await fsp.mkdtemp(path.join(process.cwd(), '.tmp-guard-queue-'));
+  const hQueue = harness({ pressureTokens: 10000, contextWindow: 100000, state: makeState(), sessionId: 's-queue' });
+  await apply(hQueue.ctx, { developerMode: true, indexRoot: queueRoot, writeIndex: true });
+  const devQueue = hQueue.getTools().agents_guard_dev;
+  const memoryQueue = hQueue.getTools().agents_memory;
+  const idle = await devQueue.execute({ action: 'status' }, { agent: { id: 's-queue' } });
+  assert.equal(idle.status.pendingWrites, 0, 'an idle guard must not report a queued index write');
+  assert.deepEqual(idle.status.cacheSessions.filter((id) => id.includes('AGENT_CONTEXT_INDEX')), [], 'an index file is not a session id');
+  const inFlight = memoryQueue.execute({ action: 'add', kind: 'decision', text: 'queued before session end' }, { agent: { id: 's-queue' } });
+  hQueue.getHandlers()['session/event'](hQueue.getSession(), { type: 'session/end' });
+  const settled = await inFlight;
+  assert.equal(settled.persisted, true, 'ending a session must not drop an in-flight index write');
+  const queueIndex = path.join(queueRoot, 's-queue', 'AGENT_CONTEXT_INDEX.md');
+  assert.match(await fsp.readFile(queueIndex, 'utf8'), /queued before session end/, 'the in-flight write must still reach the index');
+  const afterEnd = await devQueue.execute({ action: 'status' }, { agent: { id: 's-queue' } });
+  assert.equal(afterEnd.status.pendingWrites, 0, 'a settled write must leave no queue entry behind');
+  assert.deepEqual(afterEnd.status.cacheSessions, [], 'the ended session must be gone from every cache');
+  await fsp.rm(queueRoot, { recursive: true, force: true });
+}
+
+// 0.8.11: a retried writeId reports the original write instead of appending a second
+// entry, and a status query answers from the registry.
+{
+  const writeIdRoot = await fsp.mkdtemp(path.join(process.cwd(), '.tmp-guard-writeid-'));
+  const hWriteId = harness({ pressureTokens: 10000, contextWindow: 100000, state: makeState(), sessionId: 's-writeid' });
+  await apply(hWriteId.ctx, { developerMode: true, indexRoot: writeIdRoot, writeIndex: true });
+  const memoryWriteId = hWriteId.getTools().agents_memory;
+  const firstWrite = await memoryWriteId.execute({ action: 'add', kind: 'decision', text: 'dedupe once', writeId: 'w-fixed-1' }, { agent: { id: 's-writeid' } });
+  assert.equal(firstWrite.writeId, 'w-fixed-1', 'an explicit writeId must be kept on the result');
+  assert.equal(firstWrite.persisted, true, 'a first write must persist');
+  const retried = await memoryWriteId.execute({ action: 'add', kind: 'decision', text: 'dedupe once', writeId: 'w-fixed-1' }, { agent: { id: 's-writeid' } });
+  assert.equal(retried.writeId, 'w-fixed-1', 'a retried writeId must keep the original id');
+  assert.equal(retried.persisted, true, 'a retried writeId must report the original outcome');
+  assert.match(retried.note, /not repeated/, 'a retry must say the original write was not repeated');
+  const writeIdIndex = path.join(writeIdRoot, 's-writeid', 'AGENT_CONTEXT_INDEX.md');
+  const writeIdText = await fsp.readFile(writeIdIndex, 'utf8');
+  assert.equal(writeIdText.split('dedupe once').length - 1, 1, 'a retried writeId must not append a second entry');
+  const queriedWrite = await memoryWriteId.execute({ action: 'status', writeId: 'w-fixed-1' }, { agent: { id: 's-writeid' } });
+  assert.equal(queriedWrite.status, 'persisted', 'a status query must report the settled write');
+  assert.equal(queriedWrite.persisted, true, 'a settled status query must report persisted');
+  const unknownWrite = await memoryWriteId.execute({ action: 'status', writeId: 'w-never-seen' }, { agent: { id: 's-writeid' } });
+  assert.equal(unknownWrite.status, 'unknown', 'an untracked writeId must be reported as unknown, not failed');
+  assert.equal(unknownWrite.ok, false, 'an untracked writeId must not report ok');
+  const devWriteId = await hWriteId.getTools().agents_guard_dev.execute({ action: 'status' }, { agent: { id: 's-writeid' } });
+  assert.ok(devWriteId.status.memoryWrites >= 1, 'dev status must count tracked writes');
+  await fsp.rm(writeIdRoot, { recursive: true, force: true });
+}
+
+// 0.8.11: a zero timeout reports pending without claiming persistence, and the same
+// writeId becomes queryable as persisted once the original write lands.
+{
+  const pendingRoot = await fsp.mkdtemp(path.join(process.cwd(), '.tmp-guard-pending-'));
+  const hPending = harness({ pressureTokens: 10000, contextWindow: 100000, state: makeState(), sessionId: 's-pending' });
+  await apply(hPending.ctx, { indexRoot: pendingRoot, writeIndex: true, memoryWriteTimeoutMs: 0 });
+  const memoryPending = hPending.getTools().agents_memory;
+  const pendingFirst = await memoryPending.execute({ action: 'add', kind: 'open', text: 'pending then persisted', writeId: 'w-pending-1' }, { agent: { id: 's-pending' } });
+  assert.equal(pendingFirst.pending, true, 'a zero timeout must report the write as pending');
+  assert.equal(pendingFirst.persisted, false, 'a pending write must not claim persistence');
+  assert.equal(pendingFirst.ok, false, 'a pending write must not report ok before the disk confirms it');
+  const pendingDeadline = Date.now() + 5000;
+  let pendingSettled = null;
+  for (;;) {
+    pendingSettled = await memoryPending.execute({ action: 'status', writeId: 'w-pending-1' }, { agent: { id: 's-pending' } });
+    if (pendingSettled.status !== 'pending' || Date.now() > pendingDeadline) break;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  assert.equal(pendingSettled.status, 'persisted', 'the pending write must settle and be queryable');
+  assert.equal(pendingSettled.persisted, true, 'a settled pending write must report persisted');
+  const pendingIndex = path.join(pendingRoot, 's-pending', 'AGENT_CONTEXT_INDEX.md');
+  assert.match(await fsp.readFile(pendingIndex, 'utf8'), /pending then persisted/, 'the original pending write must still reach the index');
+  await fsp.rm(pendingRoot, { recursive: true, force: true });
+}
+
 console.log('guard tests passed');

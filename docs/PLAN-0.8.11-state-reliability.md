@@ -1,6 +1,6 @@
 # dsh-agents-guard 0.8.11：基础状态可靠性（第一阶段）
 
-> 状态：本轮范围已实现并跑通自动化测试；真实 DSH 重启五场景仍未验证（见 `docs/UNVERIFIED.md` 第 18 条）。本轮不做结构拆分。
+> 状态：本轮范围已实现并跑通自动化测试；2026-11-28 收尾补充了记忆写入注册表（writeId / action=status / memoryWriteTimeoutMs）、写队列自清理、设置页 `taskUnresolvedTarget` 选择器与 Windows 原子替换实测。真实 DSH 重启五场景仍未验证（见 `docs/UNVERIFIED.md` 第 18 条）。本轮不做结构拆分。
 
 ## 范围
 

@@ -1218,4 +1218,38 @@ assert.equal(handoffCall && handoffCall.name, "agents_handoff", "a single agents
   assert.equal(silent.allow, true);
   assert.equal(silent.warnings, undefined, 'the allow policy stays silent');
 }
+// 0.8.11: PTC runs nested tools inside run_code, so their results arrive as
+// tool/ptc-dispatch. The audit must project there too, otherwise indexGate
+// stays "missing" and compress is blocked forever.
+{
+  const auditPayload = {
+    ok: true,
+    format: 'audit',
+    text: '{}',
+    counts: { requirements: 1 },
+    audit: { status: 'pass', counts: { requirements: 1 }, missing: [], critical: [], advisory: [], note: 'ok' },
+  };
+  let ptc = emptyState({ cwd: 'C:/work' });
+  ptc = reduceEvent(ptc, {
+    type: 'tool/ptc-dispatch',
+    seq: 900,
+    data: { name: 'agents_index', arguments: { action: 'audit' }, isError: false, content: [{ type: 'text', text: JSON.stringify(auditPayload) }] },
+  });
+  assert.ok(ptc.indexAudit, 'a PTC audit dispatch must project indexAudit');
+  assert.equal(ptc.indexAudit.status, 'pass');
+  assert.equal(ptc.indexAudit.seq, 900);
+  assert.equal(decideIndexGate({ state: ptc, toolName: 'compress', config: { indexGate: true } }).allow, true);
+  const unchanged = reduceEvent(ptc, {
+    type: 'tool/ptc-dispatch',
+    seq: 901,
+    data: { name: 'agents_memory', arguments: { action: 'status' }, isError: false, content: [{ type: 'text', text: '{}' }] },
+  });
+  assert.equal(unchanged.indexAudit.seq, 900, 'non-audit dispatch events must not change indexAudit');
+  const errored = reduceEvent(ptc, {
+    type: 'tool/ptc-dispatch',
+    seq: 902,
+    data: { name: 'agents_index', arguments: { action: 'audit' }, isError: true, content: [{ type: 'text', text: JSON.stringify({ audit: { status: 'fail' } }) }] },
+  });
+  assert.equal(errored.indexAudit.seq, 900, 'a failed audit must not overwrite the last good audit');
+}
 console.log("core tests passed");

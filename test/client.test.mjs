@@ -50,6 +50,9 @@ assert.match(source, /key: 'continuityEnabled'/, 'settings page must expose the 
 assert.match(source, /key: 'reasoningEnabled'/, 'settings page must expose the reasoning group switch');
 assert.match(source, /key: 'memoryEnabled'/, 'settings page must expose the memory group switch');
 assert.match(source, /workflowEnabled: groupValue\(/, 'readDraft must derive the workflow group state');
+assert.match(source, /key: 'taskUnresolvedTarget'/, 'the settings page must expose taskUnresolvedTarget');
+assert.match(source, /taskUnresolvedTarget: \['allow', 'warn', 'deny'\]\.includes\(unresolvedTarget\)/, 'readDraft must default taskUnresolvedTarget to warn');
+assert.match(source, /SELECT_FIELD_KEYS\.has\(field\.key\)/, 'save must keep select fields as strings');
 assert.match(source, /continuityEnabled: groupValue\(/, 'readDraft must derive the continuity group state');
 assert.match(source, /function groupStatus\(/, 'the page must compute the on/off/partial group state');
 assert.match(source, /advancedOptions: 'Advanced options'/, 'advanced options must be labelled');
@@ -79,6 +82,7 @@ const labels = {
   workflowGroup: '任务与变更管理', continuityGroup: '上下文接续', reasoningGroup: '推理过程检查', memoryGroup: '记忆与索引维护',
   groupOn: '开启', groupOff: '关闭', groupPartial: '部分启用', advancedOptions: '高级选项', devTitle: '开发与诊断',
   taskGate: '任务授权闸门', maxEvidence: '证据条数上限', continuityGate: '接续卡门控', reasoningGate: '思考疑问闸门', recallGate: '回忆优先闸门',
+  taskUnresolvedTarget: '未解析写入目标策略',
 };
 const t = key => labels[key] || key;
 const form = {
@@ -115,6 +119,7 @@ assert.ok(rendered.text.includes('记忆与索引维护'), 'memory group must re
 assert.ok(rendered.text.includes('开发与诊断'), 'developer area must render separately');
 assert.ok(rendered.text.includes('关闭'), 'an explicitly disabled group must show Off, not a child-derived On');
 assert.ok(rendered.text.includes('证据条数上限'), 'advanced numeric fields must remain in the group block');
+assert.ok(rendered.text.includes('未解析写入目标策略'), 'the workflow group must render the unresolved-target selector');
 assert.equal(rendered.nodes.filter(node => node.type === 'details').length, 5, 'four group details plus one developer details');
 
 // An old profile has no group fields in the user layer. Its schema value can

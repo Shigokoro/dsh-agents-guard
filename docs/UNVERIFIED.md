@@ -1,7 +1,7 @@
 # 未验证声明（0.8.11）
 
 > 本文件是 0.8.11 源码的显式未验证声明。它不是安全认证，也不代表所有声明都经过独立复现。
-> 适用范围：dsh-agents-guard 0.8.11；审查包与验证报告见 `docs/REVIEW-0.8.1-20261122.md`；真实会话 live 证据见 `docs/LIVE-TEST-2026-11-22.md`。
+> 适用范围：dsh-agents-guard 0.8.11；本轮收尾审查见 `docs/REVIEW-0.8.11-20261128.md`，历史审查见 `docs/REVIEW-0.8.1-20261122.md`；真实会话 live 证据见 `docs/LIVE-TEST-2026-11-22.md`。
 
 ## 已验证
 
@@ -40,6 +40,10 @@
 - 0.8.9 任务恢复（2026-11-28，容器内）：`mergeTaskState` 七个用例覆盖 proposed 不升级、active 从投影恢复、closed 不被陈旧 active 复活、投影消失后 closed 视为无任务、更新的 active 覆盖旧 live、旧 proposal 不覆盖 active、proposed→active 由投影升级。`test/guard.test.mjs` 的集成块在没有任何 liveTasks 条目的前提下让 Gate 按 `projected.task` 判定：proposed 与 closed 拒绝写入，active 在 scope 内放行、scope 外拒绝。
 - liveTasks 丢失时 Gate 的判定来源：`lib/index.mjs:196-198` 的 `stateWithLiveTask` 在没有 live 条目时直接返回投影 state，门读到的是 `state.task`；`mergeTaskState` 只决定 live 与投影谁更权威，不会凭空造出任务。
 - 0.8.10 输出 schema 回归（2026-11-28，容器内，`test/guard.test.mjs`）：成功结果的 note 不含 `error` 且无 null/undefined 值，失败结果带字符串 `error`；`npm run check` 与 `npm test`（core/guard/client）全绿。
+- 0.8.11 PTC 审计投影根因与修复（2026-11-28 本会话 live）：`agents_index action=audit` 在 PTC 下结果以 `tool/ptc-dispatch` 到达，guard 原先只处理 `tool/call` 与 `tool/result`，`indexAudit` 永不投影 ⇒ indexGate 恒 missing、compress 永久被拒（旧会话 48a2c297 20 轮 compressions=0 的阻断点）。`lib/core.mjs` 新增 `tool/ptc-dispatch` 分支后，未打印审计结果的单次 audit 调用也投影 `indexAudit=pass`（本会话 seq 1637）；core 回归覆盖 pass 投影、非 audit 不改写、失败审计不覆盖；`npm run check` 与 `npm test` 全绿。
+- 0.8.11 writeId/pending 回归（2026-11-28，容器内，`test/guard.test.mjs`）：同一 `writeId` 第二次 add 不重复写索引且 note 说明未重复；`action=status` 返回 persisted/unknown；`memoryWriteTimeoutMs:0` 下返回 pending=true/persisted=false，轮询 status 到 persisted；队列在最后一个写入结束后自清理。
+- 0.8.11 Windows 原子替换实测（2026-11-28 本机）：无占用时 rename 成功；PowerShell 以 FileShare.Read 占用目标时 `fs.renameSync` 报 `EPERM: operation not permitted`，旧索引内容完整、临时文件被清理；解锁后 rename 成功；10 个并发写者各自临时文件 + rename，最终索引恰好等于某一个 writer 的完整 100010 字符 payload，无半截、无残留。
+- 0.8.11 设置页 taskUnresolvedTarget（2026-11-28，容器内）：`lib/client.js` 新增 allow/warn/deny 选择器，保存时保持字符串、非法值回退 warn，中英文案齐全；`test/client.test.mjs` 渲染断言通过。真实浏览器点击未验证。
 ## 未验证
 
 1. **真实 75% tokenMeter 提醒**：本次会话未达到 75% 阈值，未观察到真实注入。只有 guard 单测、core 场景和 `self_test` 覆盖。
@@ -66,9 +70,11 @@
 17. **0.8.10 的 live 成功调用**：修复只在容器内验证。0.8.9 在真实会话里对 `agents_memory` 的失败已实测（`"value.error" must be a string`）；修复后是否真能返回 `ok: true`、`persisted: true`，需要热加载后的真实调用确认。
 
 18. **0.8.11 的真实重启五场景**：仍只在测试容器里用投影与 `mergeTaskState` 复现。真实 DSH 重启后逐条核对 proposed/active/closed/旧任务/liveTasks 丢失，等待用户重启后补做。
-19. **0.8.11 的 pending 分支**：`pending: true` 只在代码路径与输出 schema 上成立；单测没有制造一次真实超时（2000ms 内未完成）的写盘，所以「超时后仍能落盘」与 note 的真实体感未验证。
+19. **0.8.11 pending 分支的真实慢盘**：单测用 `memoryWriteTimeoutMs: 0` 制造了 pending→persisted（轮询 status 到 persisted）；真实磁盘写入超过 2 秒时的排空耗时与状态可见性没有实测。
 20. **`codeWriteTargets` 的误判边界**：它按写形态行提取字面量；写行上属于其他用途的路径字符串（例如日志模板、测试夹具路径）可能被当成目标。默认 `warn` 下只记警告，`deny` 模式下可能误拒。误报率没有统计。
-21. **`taskUnresolvedTarget` 的设置页入口**：目前只进了 Config schema 与核心判定，设置页 UI 没有对应控件；改值要走 profile/条目 config 或合法 settings API。
+21. **`taskUnresolvedTarget` 设置页的真实点击**：控件、文案、保存转换与渲染测试已完成（见「已验证」）；没有在真实 DSH 设置页点击保存并观察下一次 `run_code` 判定，浏览器端到端仍未验证。
+
+22. **0.8.11 修复后的真实 compress 重放**：ptc-dispatch 审计投影已 live 通过（audit 单独调用即投影 pass），但修复后没有在真实会话里再跑一次完整 compress；本会话那次压缩用的是打印式审计证据。
 
 ## 复现
 
