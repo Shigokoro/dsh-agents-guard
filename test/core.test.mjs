@@ -5,7 +5,6 @@ import {
   buildRiskReviewPrompt,
   codeAsksUser,
   codeIsReadOnly,
-  codeWriteTargets,
   codeVerifies,
   safeRunCodeCall,
   embeddedToolCalls,
@@ -22,25 +21,13 @@ import {
   decideRecord,
   decideReasoning,
   decideRisk,
-  decideTask,
-  mergeTaskState,
   decideContinuity,
   buildContinuity,
   continuityStatus,
   handoffRecordProblem,
   handoffEntryFrom,
-  decideEvidence,
-  decideImpact,
-  decideRecovery,
-  decideVerification,
   auditIndex,
   decideIndexGate,
-  changeRecordProblem,
-  checkRecordProblem,
-  recoveryRecordProblem,
-  evidenceRecordProblem,
-  isTaskConfirmation,
-  isTaskDenial,
   emptyReasoningState,
   parseGuardState,
   parseRiskReview,
@@ -174,49 +161,13 @@ assert.equal(cfg.legacyCompressWithoutCard, true);
 assert.equal(normalizeConfig({}).compressPressureRatio, 0.75, 'default compression pressure threshold is 0.75');
 assert.equal(normalizeConfig({ compressPressureRatio: 0.75 }).compressPressureRatio, 0.75);
 assert.equal(normalizeConfig({ compressPressureRatio: 1.5 }).compressPressureRatio, 0.75, 'an out-of-range ratio falls back to the 0.75 default');
-// Group master switches are separate from the child settings they pause. An
-// old profile without group fields derives its group state from the children;
-// a schema default must not silently enable a group the user never chose.
-const derivedWorkflow = normalizeConfig({ taskGate: true, evidenceGate: false });
-assert.equal(derivedWorkflow.workflowEnabled, true, 'old mixed workflow config must derive an enabled group');
-assert.equal(derivedWorkflow.taskGate, true, 'old child setting must be preserved');
-assert.equal(normalizeConfig({ taskGate: false, evidenceGate: false }).workflowEnabled, false, 'all-off old workflow must derive a disabled group');
-assert.equal(normalizeConfig({ continuityGate: true, writeContinuity: false }).continuityEnabled, true, 'old mixed continuity must derive an enabled group');
-assert.equal(normalizeConfig({ workflowEnabled: false, taskGate: true }, { explicit: {} }).workflowEnabled, true, 'a schema default without an explicit user field must not mask old child settings');
-assert.equal(normalizeConfig({ workflowEnabled: false, taskGate: true }, { explicit: { workflowEnabled: false } }).workflowEnabled, false, 'an explicit user group choice must win');
-assert.equal(normalizeConfig({ workflowEnabled: false, taskGate: true }, { explicit: { workflowEnabled: true } }).workflowEnabled, true, 'an explicit user on must win even when the value layer says off');
-assert.equal(normalizeConfig({ workflowEnabled: true, taskGate: true }, { explicit: { workflowEnabled: null } }).workflowEnabled, false, 'a null explicit group must not silently count as on');
-const userChildOverride = effectiveConfig(
-  { workflowEnabled: false, taskGate: false, evidenceGate: false, impactGate: false, verificationGate: false, recoveryGate: false },
-  { explicit: { taskGate: true } },
-);
-assert.equal(userChildOverride.taskGate, true, 'a child saved in the settings user layer must override the value/profile layer');
-assert.equal(userChildOverride.workflowEnabled, true, 'a user-layer child must also derive its group on when no group field is set');
-const groupOff = effectiveConfig({ workflowEnabled: false, taskGate: true, evidenceGate: true, maxEvidence: 7 });
-assert.equal(groupOff.taskGate, false, 'effective workflow child must be paused');
-assert.equal(groupOff.evidenceGate, false, 'every workflow child must be paused');
-assert.equal(groupOff.maxEvidence, 7, 'numeric child settings must survive a paused group');
-assert.equal(groupOff.workflowEnabled, false, 'group state remains readable');
-const isolatedOff = effectiveConfig({
-  workflowEnabled: false, taskGate: true, evidenceGate: true, maxEvidence: 7,
-  continuityEnabled: true, continuityGate: true, writeContinuity: true,
-  reasoningEnabled: true, reasoningGate: true, reasoningRiskGate: true,
-  memoryEnabled: true, recallGate: true, recordGate: true, indexGate: true, writeIndex: true,
-});
-assert.equal(isolatedOff.taskGate, false, 'workflow off must pause its own child');
-assert.equal(isolatedOff.continuityGate, true, 'workflow off must not pause continuity');
-assert.equal(isolatedOff.reasoningGate, true, 'workflow off must not pause reasoning');
-assert.equal(isolatedOff.recallGate, true, 'workflow off must not pause memory');
-assert.equal(isolatedOff.maxEvidence, 7, 'workflow off must keep its numeric setting');
-assert.equal(effectiveConfig({ taskGate: true }, { explicit: { workflowEnabled: false } }).taskGate, false, 'an explicit off must win in effective config');
 const groupChildren = {
-  workflowEnabled: ['taskGate', 'evidenceGate', 'impactGate', 'verificationGate', 'recoveryGate'],
   continuityEnabled: ['continuityGate', 'writeContinuity'],
   reasoningEnabled: ['reasoningGate', 'reasoningRiskGate', 'semanticReview', 'writeReasoningState'],
   memoryEnabled: ['recallGate', 'recordGate', 'indexGate', 'writeIndex'],
 };
 for (const [group, children] of Object.entries(groupChildren)) {
-  const raw = { maxEvidence: 7 };
+  const raw = { continuityMaxChars: 900 };
   for (const list of Object.values(groupChildren)) for (const child of list) raw[child] = true;
   raw[group] = false;
   const eff = effectiveConfig(raw);
@@ -225,7 +176,6 @@ for (const [group, children] of Object.entries(groupChildren)) {
     if (other === group) continue;
     for (const child of otherChildren) assert.equal(eff[child], true, group + ' must not pause ' + other + '.' + child);
   }
-  assert.equal(eff.maxEvidence, 7, group + ' must not erase numeric settings');
 }
 const continuousOff = effectiveConfig({ continuityEnabled: false, continuityGate: true, writeContinuity: true, continuityMaxChars: 900 });
 assert.equal(continuousOff.continuityGate, false, 'effective continuity gate must be paused');
@@ -240,7 +190,6 @@ assert.equal(memoryOff.recallGate, false, 'memory child must be paused');
 assert.equal(memoryOff.recordGate, false, 'memory child must be paused');
 assert.equal(memoryOff.indexGate, false, 'index gate must be paused');
 assert.equal(memoryOff.writeIndex, false, 'index writing must be paused');
-assert.equal(decideTask({ state: emptyState({ cwd: 'C:/work' }), toolName: 'write', toolArgs: { file_path: 'C:/work/a.txt' }, config: { workflowEnabled: false, taskGate: true } }).allow, true, 'runtime task decision must honor the group switch');
 assert.equal(decideRecord({ state: { lastUserText: '必须记录', lastUserSeq: 4, memoryRecordedSeq: 0 }, toolName: 'write', config: { memoryEnabled: false, recordGate: true } }).allow, true, 'runtime record decision must honor the group switch');
 assert.equal(decideReasoning({ state: { reasoningQuestions: [{ id: 'q-group', text: 'A 还是 B？', status: 'open' }] }, toolName: 'write', config: { reasoningEnabled: false, reasoningGate: true } }).allow, true, 'runtime reasoning decision must honor the group switch');
 assert.equal(decideContinuity({ state: emptyState({ cwd: 'C:/work' }), toolName: 'compress', pressureRatio: 0.2, config: { continuityEnabled: false, continuityGate: true } }).allow, true, 'runtime continuity decision must honor the group switch');
@@ -554,7 +503,7 @@ assert.equal(decideReasoning({ state: gateway, toolName: 'run_code', code: askCo
 assert.equal(decideReasoning({ state: gateway, toolName: 'run_code', code: 'await tools.read({})', config: {} }).allow, true);
 assert.equal(decideReasoning({ state: gateway, toolName: 'run_code', code: 'await tools.write({})', config: {} }).allow, false);
 assert.equal(isSafeGateRunCode('await tools.read({"file_path":"a.txt"})'), true);
-assert.equal(isSafeGateRunCode('return await tools.agents_task({"action":"start","goal":"x"})'), true, 'PTC return-prefixed calls must be recognized');
+assert.equal(isSafeGateRunCode('return await tools.agents_handoff({"action":"save","next":"x"})'), true, 'PTC return-prefixed calls must be recognized');
 assert.equal(isSafeGateRunCode('await tools.read({"file_path":"a.txt"}); await tools.write({})'), false);
 assert.equal(isSafeGateRunCode('await tools.write({"file_path":"a.txt","content":"x"})'), false);
 gateway = reduceEvent(gateway, {
@@ -828,68 +777,9 @@ assert.deepEqual(migratedState.changes, [], "migration must add an empty change 
 assert.equal(migratedState.task, null, "migration must not invent a task");
 
 
-// Task gate: proposal is not authorization; user confirmation activates it.
-let taskState = emptyState({ cwd: 'C:/work' });
-taskState = reduceEvent(taskState, user(900, '请实现任务门控'));
-assert.equal(decideTask({ state: taskState, toolName: 'write', toolArgs: { file_path: 'C:/work/a.txt' }, config: { taskGate: true } }).allow, false, 'write without an active task must be blocked');
-assert.equal(decideTask({ state: taskState, toolName: 'read', config: { taskGate: true } }).allow, true, 'read-only must remain allowed');
-taskState = reduceEvent(taskState, {
-  type: 'tool/call',
-  seq: 901,
-  data: { name: 'agents_task', arguments: JSON.stringify({ action: 'start', goal: 'task', scope: ['C:/work'], exclusions: ['C:/work/private'] }) },
-});
-taskState = reduceEvent(taskState, { type: 'tool/result', seq: 902, data: { message: { toolCallId: 'call-901', isError: false, content: [] } } });
-assert.equal(taskState.task.status, 'proposed', 'start must only propose');
-assert.equal(decideTask({ state: taskState, toolName: 'write', toolArgs: { file_path: 'C:/work/a.txt' }, config: { taskGate: true } }).allow, false, 'proposal must not authorize');
-taskState = reduceEvent(taskState, user(903, '确认，按这个范围做'));
-assert.equal(taskState.task.status, 'active', 'user confirmation must activate the proposed task');
-assert.equal(decideTask({ state: taskState, toolName: 'write', toolArgs: { file_path: 'C:/work/a.txt' }, config: { taskGate: true } }).allow, true, 'write inside scope must be allowed');
-assert.equal(decideTask({ state: taskState, toolName: 'write', toolArgs: { file_path: 'C:/other/a.txt' }, config: { taskGate: true } }).allow, false, 'write outside scope must be blocked');
-assert.equal(decideTask({ state: taskState, toolName: 'edit', toolArgs: { file_path: 'C:/work/private/a.txt' }, config: { taskGate: true } }).allow, false, 'excluded path must be blocked');
-assert.equal(decideTask({ state: taskState, toolName: 'write', config: { taskGate: true, developerMode: true } }).allow, true, 'developer mode must bypass taskGate');
-assert.equal(isTaskConfirmation('继续'), true);
-assert.equal(isTaskDenial('取消，不做了'), true);
-
-// Structured evidence: host assigns IDs; model cannot claim verified.
-assert.equal(evidenceRecordProblem({ claim: 'A', source: 'file', mechanism: 'read', result: 'yes' }), '');
-assert.match(evidenceRecordProblem({ claim: 'A', source: 'file', mechanism: 'read', result: 'yes', status: 'verified' }), /verified/);
-let evidenceState = emptyState({ cwd: 'C:/work' });
-evidenceState = reduceEvent(evidenceState, { type: 'tool/call', seq: 910, data: { callId: 'ev-1', name: 'agents_evidence', arguments: JSON.stringify({ action: 'add', claim: 'A exists', source: 'file', mechanism: 'read', result: 'found' }) } });
-evidenceState = reduceEvent(evidenceState, { type: 'tool/result', seq: 911, data: { message: { toolCallId: 'ev-1', isError: false, content: [] } } });
-assert.equal(evidenceState.evidence.length, 1, 'successful evidence must be projected');
-assert.match(evidenceState.evidence[0].id, /^ev-/);
-assert.equal(decideEvidence({ state: evidenceState, toolName: 'agents_memory', toolArgs: { kind: 'verified', text: 'x' }, config: { evidenceGate: true } }).allow, false, 'verified memory without evidence must be blocked');
-assert.equal(decideEvidence({ state: evidenceState, toolName: 'agents_memory', toolArgs: { kind: 'verified', text: 'x', evidence: evidenceState.evidence[0].id }, config: { evidenceGate: true } }).allow, true, 'existing evidence reference must pass');
-assert.equal(decideEvidence({ state: evidenceState, toolName: 'agents_memory', toolArgs: { kind: 'verified', text: 'x', evidence: 'ev-999' }, config: { evidenceGate: true } }).allow, false, 'unknown evidence reference must fail');
-assert.match(buildCard(evidenceState, {}), /结构化证据/, 'card must show the evidence ledger');
-let cappedEvidence = emptyState({ cwd: 'C:/work' });
-for (let i = 1; i <= 3; i += 1) {
-  cappedEvidence = reduceEvent(cappedEvidence, { type: 'tool/call', seq: 920 + i * 2, data: { callId: 'cap-' + i, name: 'agents_evidence', arguments: JSON.stringify({ action: 'add', claim: 'claim ' + i, source: 'file', mechanism: 'read', result: 'found' }) } }, { maxEvidence: 2 });
-  cappedEvidence = reduceEvent(cappedEvidence, { type: 'tool/result', seq: 921 + i * 2, data: { message: { toolCallId: 'cap-' + i, isError: false, content: [] } } }, { maxEvidence: 2 });
-}
-assert.equal(cappedEvidence.evidence.length, 2, 'maxEvidence must cap projected evidence');
-
 // --- phase 3-6 gates -------------------------------------------------------
 {
   const base = emptyState({ cwd: 'G:/proj' });
-  const impact = decideImpact({ state: base, toolName: 'write', toolArgs: { file_path: 'a.txt' }, config: { impactGate: true, developerMode: false } });
-  assert.equal(impact.allow, false, 'impactGate must reject a write without a planned change');
-  assert.match(impact.reason, /agents_change/);
-  const planned = Object.assign({}, base, { changes: [{ id: 'chg-1', target: 'a.txt', invariants: ['keep format'], status: 'planned' }] });
-  assert.equal(decideImpact({ state: planned, toolName: 'write', toolArgs: { file_path: 'a.txt' }, config: { impactGate: true } }).allow, true);
-  assert.equal(decideImpact({ state: planned, toolName: 'write', toolArgs: { file_path: 'b.txt' }, config: { impactGate: true } }).allow, false);
-  const noInvariant = Object.assign({}, base, { changes: [{ id: 'chg-2', target: 'a.txt', invariants: [], status: 'planned' }] });
-  assert.equal(decideImpact({ state: noInvariant, toolName: 'write', toolArgs: { file_path: 'a.txt' }, config: { impactGate: true } }).allow, false);
-  assert.equal(decideImpact({ state: base, toolName: 'read', toolArgs: { file_path: 'a.txt' }, config: { impactGate: true } }).allow, true);
-  assert.equal(decideImpact({ state: base, toolName: 'run_code', code: 'return await tools.read({file_path:"a"})', config: { impactGate: true } }).allow, true);
-  const rec = decideRecovery({ state: base, toolName: 'write', config: { recoveryGate: true } });
-  assert.equal(rec.allow, false, 'recoveryGate must require a baseline');
-  const withBaseline = Object.assign({}, base, { changes: [{ id: 'chg-1', target: 'a.txt', invariants: ['keep'], status: 'planned' }], recovery: [{ id: 'rec-1', changeId: 'chg-1', baseline: 'backup.zip', status: 'baseline' }] });
-  assert.equal(decideRecovery({ state: withBaseline, toolName: 'write', config: { recoveryGate: true } }).allow, true);
-  const ver = decideVerification({ state: planned, toolName: 'agents_change', toolArgs: { action: 'verify', changeId: 'chg-1' }, config: { verificationGate: true } });
-  assert.equal(ver.allow, false, 'verificationGate must require a passing check');
-  const checked = Object.assign({}, planned, { checks: [{ id: 'chk-1', changeId: 'chg-1', status: 'pass' }] });
-  assert.equal(decideVerification({ state: checked, toolName: 'agents_change', toolArgs: { action: 'verify', changeId: 'chg-1' }, config: { verificationGate: true } }).allow, true);
   assert.equal(decideIndexGate({ state: base, toolName: 'compress', config: { indexGate: true } }).allow, false);
   const audited = Object.assign({}, base, { indexAudit: { status: 'pass' } });
   assert.equal(decideIndexGate({ state: audited, toolName: 'compress', config: { indexGate: true } }).allow, true);
@@ -903,66 +793,10 @@ assert.equal(cappedEvidence.evidence.length, 2, 'maxEvidence must cap projected 
   assert.match(incompleteGate.reason, /requirements\/userLog/);
   assert.equal(decideIndexGate({ state: base, toolName: 'read', config: { indexGate: true } }).allow, true);
   assert.equal(auditIndex({ requirements: 1 }).status, 'warn');
-  assert.deepEqual(auditIndex({ requirements: 1 }).advisory, ['task/llmEntries/changes', 'decisions/openItems', 'changedFiles/checks']);
+  assert.deepEqual(auditIndex({ requirements: 1 }).advisory, ['llmEntries', 'decisions/openItems', 'changedFiles']);
   assert.equal(auditIndex({ lastUserSeq: 3 }).status, 'incomplete');
   assert.deepEqual(auditIndex({ lastUserSeq: 3 }).critical, ['requirements/userLog']);
   assert.equal(auditIndex({ requirements: 1, llmEntries: 2, changedFiles: 1, decisions: 1 }).status, 'pass');
-  assert.match(changeRecordProblem({ target: 'a', invariants: [] }), /invariant/);
-  assert.equal(changeRecordProblem({ target: 'a', invariants: ['keep'] }), '');
-  assert.match(checkRecordProblem({ assertion: 'a' }), /changeId/);
-  assert.match(recoveryRecordProblem({}), /changeId/);
-  assert.match(recoveryRecordProblem({ baseline: 'backup.zip' }), /changeId/);
-  assert.match(recoveryRecordProblem({ changeId: 'chg-1' }), /baseline/);
-  assert.equal(recoveryRecordProblem({ changeId: 'chg-1', baseline: 'backup.zip' }), '');
-}
-
-// Ledger projection: addBounded requires text; changes/checks/recovery must persist.
-{
-  let ledger = emptyState({ cwd: 'G:/proj' });
-  ledger = reduceEvent(ledger, { type: 'tool/call', seq: 980, data: { callId: 'chg-call', name: 'agents_change', arguments: JSON.stringify({ action: 'plan', target: 'a.txt', invariants: ['keep format'] }) } });
-  ledger = reduceEvent(ledger, { type: 'tool/result', seq: 981, data: { message: { toolCallId: 'chg-call', isError: false, content: [{ type: 'text', text: '{"ok":true}' }] } } });
-  assert.equal(ledger.changes.length, 1, 'planned change must be projected');
-  assert.match(ledger.changes[0].id, /^chg-/);
-  ledger = reduceEvent(ledger, { type: 'tool/call', seq: 982, data: { callId: 'chk-call', name: 'agents_check', arguments: JSON.stringify({ action: 'add', changeId: ledger.changes[0].id, assertion: 'readback' }) } });
-  ledger = reduceEvent(ledger, { type: 'tool/result', seq: 983, data: { message: { toolCallId: 'chk-call', isError: false, content: [{ type: 'text', text: '{"ok":true}' }] } } });
-  assert.equal(ledger.checks.length, 1, 'check must be projected');
-  ledger = reduceEvent(ledger, { type: 'tool/call', seq: 984, data: { callId: 'rec-call', name: 'agents_recovery', arguments: JSON.stringify({ action: 'baseline', changeId: ledger.changes[0].id, baseline: 'backup.zip' }) } });
-  ledger = reduceEvent(ledger, { type: 'tool/result', seq: 985, data: { message: { toolCallId: 'rec-call', isError: false, content: [{ type: 'text', text: '{"ok":true}' }] } } });
-  assert.equal(ledger.recovery.length, 1, 'recovery baseline must be projected');
-  assert.equal(ledger.recovery[0].changeId, ledger.changes[0].id, 'recovery baseline must retain its change binding');
-  ledger = reduceEvent(ledger, { type: 'tool/call', seq: 986, data: { callId: 'audit-call', name: 'agents_index', arguments: JSON.stringify({ action: 'audit' }) } });
-  ledger = reduceEvent(ledger, { type: 'tool/result', seq: 987, data: { message: { toolCallId: 'audit-call', isError: false, content: [{ type: 'text', text: JSON.stringify({ audit: { status: 'pass' } }) }] } } });
-  assert.equal(ledger.indexAudit.status, 'pass', 'index audit must be projected');
-}
-
-// Multi-call run_code: every ledger call must be projected, not only the first.
-{
-  const code = [
-    'const a = await tools.agents_change({ action: "plan", target: "multi-a.txt", invariants: ["keep a"] });',
-    'const b = await tools.agents_change({ action: "plan", target: "multi-b.txt", invariants: ["keep b"] });',
-    'return { a, b };',
-  ].join('\n');
-  const calls = embeddedToolCalls(code);
-  assert.equal(calls.length, 2, 'both ledger calls must be parsed');
-  assert.equal(isSafeGateRunCode(code), true, 'multi-call read-only script must pass the safe gate');
-  let ledger = emptyState({ cwd: 'G:/proj' });
-  ledger = reduceEvent(ledger, { type: 'tool/call', seq: 990, data: { callId: 'multi-call', name: 'run_code', arguments: JSON.stringify({ code }) } });
-  assert.equal(ledger.pendingCalls['multi-call'].calls.length, 2, 'both calls must be recorded');
-  ledger = reduceEvent(ledger, { type: 'tool/result', seq: 991, data: { message: { toolCallId: 'multi-call', isError: false, content: [{ type: 'text', text: '{"ok":true}' }] } } });
-  assert.equal(ledger.changes.length, 2, 'both plans must reach the projected ledger');
-  assert.deepEqual(ledger.changes.map((item) => item.target).sort(), ['multi-a.txt', 'multi-b.txt']);
-  assert.equal(new Set(ledger.changes.map((item) => item.id)).size, 2, 'multi-call ids must be unique');
-
-  const checkCode = [
-    'const c = await tools.agents_check({ action: "add", changeId: "chg-existing", assertion: "multi check" });',
-    'const r = await tools.agents_recovery({ action: "baseline", changeId: "chg-existing", baseline: "multi.zip" });',
-    'return { c, r };',
-  ].join('\n');
-  let checked = Object.assign({}, ledger, { changes: [{ id: 'chg-existing', target: 'multi-a.txt', invariants: ['keep'], status: 'planned' }] });
-  checked = reduceEvent(checked, { type: 'tool/call', seq: 992, data: { callId: 'multi-ledger', name: 'run_code', arguments: JSON.stringify({ code: checkCode }) } });
-  checked = reduceEvent(checked, { type: 'tool/result', seq: 993, data: { message: { toolCallId: 'multi-ledger', isError: false, content: [{ type: 'text', text: '{"ok":true}' }] } } });
-  assert.equal(checked.checks.length, 1, 'multi-call check must project');
-  assert.equal(checked.recovery.length, 1, 'multi-call recovery baseline must project');
 }
 
 // Multi-call handoff: a batched agents_handoff save must reach continuity.
@@ -1039,15 +873,15 @@ assert.equal(GUARD_BUILD, packageVersion, 'GUARD_BUILD must match package.json s
 
 // The live entry config (what the settings page writes) must beat the mount-time snapshot.
 {
-  const entry = { workflowEnabled: true, compressPressureRatio: 0.7 };
-  const live = { value: { compressPressureRatio: 0.9, taskGate: true }, user: { taskGate: true } };
+  const entry = { writeIndex: false, compressPressureRatio: 0.7 };
+  const live = { value: { compressPressureRatio: 0.9, recordGate: true }, user: { recordGate: true } };
   const raw = { compressPressureRatio: 0.75, writeIndex: false };
 
   const fromEntry = configSourceChain({ entry, live, raw });
   assert.equal(fromEntry.from, 'entry');
   assert.equal(fromEntry.values.compressPressureRatio, 0.7, 'the entry config is the live value the settings page writes');
-  assert.equal(fromEntry.values.workflowEnabled, true);
-  assert.deepEqual(fromEntry.explicit, { taskGate: true }, 'explicit fields still come from the saved document');
+  assert.equal(fromEntry.values.writeIndex, false);
+  assert.deepEqual(fromEntry.explicit, { recordGate: true }, 'explicit fields still come from the saved document');
 
   const noEntry = configSourceChain({ entry: null, live, raw });
   assert.equal(noEntry.from, 'settings');
@@ -1073,50 +907,6 @@ assert.equal(GUARD_BUILD, packageVersion, 'GUARD_BUILD must match package.json s
   assert.equal(cardMarkCovers({ turn: 9, seq: 740 }, 1405), false);
 }
 
-// Damaged projection arrays must be repaired instead of throwing.
-{
-  const damaged = Object.assign({}, emptyState({ cwd: 'G:/proj' }), {
-    changes: null,
-    checks: 'not-an-array',
-    recovery: { bad: true },
-  });
-  const input = { type: 'tool/call', seq: 994, data: { callId: 'repair-call', name: 'agents_change', arguments: JSON.stringify({ action: 'plan', target: 'repair.txt', invariants: ['keep'] }) } };
-  const repaired = reduceEvent(damaged, input);
-  assert.ok(Array.isArray(repaired.changes), 'changes must be repaired to an array');
-  assert.ok(Array.isArray(repaired.checks), 'checks must be repaired to an array');
-  assert.ok(Array.isArray(repaired.recovery), 'recovery must be repaired to an array');
-}
-
-// Recovery baseline must match the current change, not just be the newest baseline.
-{
-  const base = emptyState({ cwd: 'G:/proj' });
-  const planned = Object.assign({}, base, { changes: [{ id: 'chg-1', target: 'a.txt', invariants: ['keep'], status: 'planned' }] });
-  const wrong = Object.assign({}, planned, { recovery: [{ id: 'rec-1', changeId: 'chg-other', baseline: 'old.zip', status: 'baseline' }] });
-  assert.equal(decideRecovery({ state: wrong, toolName: 'write', toolArgs: { file_path: 'a.txt' }, config: { recoveryGate: true } }).allow, false, 'a baseline from another change must not authorize this one');
-  const right = Object.assign({}, planned, { recovery: [{ id: 'rec-2', changeId: 'chg-1', baseline: 'new.zip', status: 'baseline' }] });
-  assert.equal(decideRecovery({ state: right, toolName: 'write', toolArgs: { file_path: 'a.txt' }, config: { recoveryGate: true } }).allow, true);
-}
-
-// Path and lifecycle hardening: relative/absolute paths, .., parent coverage, and verified changes.
-{
-  const base = emptyState({ cwd: 'C:/work' });
-  const active = Object.assign({}, base, { task: { id: 'task-1', goal: 'g', scope: ['C:/work'], exclusions: ['C:/work/private'], status: 'active', sourceSeq: 1, confirmedSeq: 1 } });
-  assert.equal(decideTask({ state: active, toolName: 'write', toolArgs: { file_path: 'sub/a.txt' }, config: { taskGate: true } }).allow, true, 'relative write is resolved against cwd and allowed');
-  assert.equal(decideTask({ state: active, toolName: 'write', toolArgs: { file_path: 'C:/work/private/a.txt' }, config: { taskGate: true } }).allow, false, 'relative exclusion is resolved too');
-  assert.equal(decideTask({ state: active, toolName: 'write', toolArgs: { file_path: 'C:/outside/a.txt' }, config: { taskGate: true } }).allow, false, 'outside scope must be rejected');
-  assert.equal(decideTask({ state: active, toolName: 'write', toolArgs: { file_path: 'C:/work/sub/../a.txt' }, config: { taskGate: true } }).allow, true, 'dot-dot is normalized');
-  const planned = Object.assign({}, base, { changes: [{ seq: 1, id: 'chg-dir', target: 'C:/work/lib', invariants: ['keep'], status: 'planned' }], recovery: [{ changeId: 'chg-dir', baseline: 'zip' }] });
-  assert.equal(decideImpact({ state: planned, toolName: 'write', toolArgs: { file_path: 'lib/a.txt' }, config: { impactGate: true } }).allow, true, 'a parent-directory change covers a child write');
-  assert.equal(decideRecovery({ state: planned, toolName: 'write', toolArgs: { file_path: 'lib/a.txt' }, config: { recoveryGate: true } }).allow, true);
-  assert.equal(decideImpact({ state: planned, toolName: 'write', toolArgs: { file_path: 'other/a.txt' }, config: { impactGate: true } }).allow, false, 'an unrelated target must not use the parent change');
-  const verifiedLatest = Object.assign({}, base, { changes: [
-    { seq: 1, id: 'chg-old', target: 'C:/work/lib/a.txt', invariants: ['old'], status: 'planned' },
-    { seq: 2, id: 'chg-new', target: 'C:/work/lib', invariants: ['new'], status: 'verified' },
-  ], recovery: [{ changeId: 'chg-old', baseline: 'zip' }] });
-  assert.equal(decideImpact({ state: verifiedLatest, toolName: 'write', toolArgs: { file_path: 'C:/work/lib/a.txt' }, config: { impactGate: true } }).allow, false, 'a verified latest change must not fall back to an older planned change');
-  assert.equal(decideRecovery({ state: verifiedLatest, toolName: 'write', toolArgs: { file_path: 'C:/work/lib/a.txt' }, config: { recoveryGate: true } }).allow, false, 'a verified latest change must not reuse an old baseline');
-}
-
 // Continuity handoff: host capsule, stale binding, and the 80% fallback.
 {
   const base = emptyState({ cwd: 'G:/work' });
@@ -1140,7 +930,6 @@ assert.equal(GUARD_BUILD, packageVersion, 'GUARD_BUILD must match package.json s
   assert.match(capsule.text, /可丢弃/);
   assert.equal(capsule.missing.length, 0);
   const card = buildCard(state, { continuityMaxChars: 1600 });
-  assert.match(card, /分步计划/);
   assert.match(card, /接续卡/);
   assert.equal(decideContinuity({ state: base, toolName: 'compress', pressureRatio: 0.5, config: { continuityGate: true } }).allow, false);
 assert.equal(decideContinuity({ state: base, toolName: 'write', pressureRatio: 0.5, config: { continuityGate: true } }).allow, true, 'continuity must only gate compression; without a compression plugin writes stay unaffected');
@@ -1165,59 +954,6 @@ const handoffCall = safeRunCodeCall('return await tools.agents_handoff({action:"
 assert.equal(handoffCall && handoffCall.name, "agents_handoff", "a single agents_handoff call must be recognized inside run_code");
 
 
-// A8: mergeTaskState keeps the authoritative task across restarts and stale projections.
-{
-  const mkTask = (id, status, seq) => ({ id, goal: id, scope: ['G:/work'], exclusions: [], status, sourceSeq: seq, confirmedSeq: seq, updatedSeq: seq });
-  assert.equal(mergeTaskState(null, mkTask('t1', 'proposed', 2)).status, 'proposed', 'a proposed task must not escalate without confirmation');
-  assert.equal(mergeTaskState(null, mkTask('t2', 'active', 5)).status, 'active', 'an active task must come back active from the projection after a restart');
-  assert.equal(mergeTaskState(mkTask('t3', 'closed', 6), mkTask('t3', 'active', 4)).status, 'closed', 'a closed task must not revive from a stale active projection');
-  assert.equal(mergeTaskState(mkTask('t3b', 'closed', 6), null), null, 'a closed task must stay closed when the projection is gone');
-  assert.equal(mergeTaskState(mkTask('t-old', 'active', 3), mkTask('t-new', 'active', 9)).id, 't-new', 'a newer active task must replace the older live task');
-  assert.equal(mergeTaskState(mkTask('t-old2', 'active', 9), mkTask('t-new2', 'proposed', 4)).id, 't-old2', 'an older proposal must not replace the active task');
-  assert.equal(mergeTaskState(mkTask('t5', 'proposed', 3), mkTask('t5', 'active', 4)).status, 'active', 'a confirmed task must upgrade the live proposal');
-}
-
-// 0.8.11: a stale closed projection must not bury a newer live task, and a live
-// close must still win over any older active projection.
-{
-  const mk = (id, status, seq) => ({ id, goal: id, scope: ['G:/work'], exclusions: [], status, sourceSeq: seq, confirmedSeq: seq, updatedSeq: seq });
-  assert.equal(mergeTaskState(mk('t-a', 'active', 9), mk('t-a', 'closed', 5)).status, 'active', 'a stale closed projection must not bury a newer live task');
-  assert.equal(mergeTaskState(mk('t-b', 'active', 5), mk('t-b', 'closed', 9)).status, 'closed', 'a newer closed projection must still close the task');
-  assert.equal(mergeTaskState(mk('t-c', 'closed', 4), mk('t-c', 'active', 8)).status, 'closed', 'a live close must not be revived by a newer active projection');
-  assert.equal(mergeTaskState(mk('t-d', 'active', 7), mk('t-d', 'closed', 7)).status, 'closed', 'an equal sequence must prefer closed instead of guessing');
-  assert.equal(mergeTaskState(mk('t-e', 'proposed', 0), mk('t-gone', 'closed', 0)).status, 'closed', 'a missing sequence must still prefer closed');
-}
-
-// 0.8.11: run_code write targets come from the code, and only from write-shaped lines.
-{
-  assert.deepEqual(codeWriteTargets("await fs.writeFileSync('G:/proj/out.txt', data);"), ['G:/proj/out.txt']);
-  assert.deepEqual(codeWriteTargets("await tools.write({ file_path: 'G:/proj/a.txt' });"), ['G:/proj/a.txt']);
-  assert.deepEqual(codeWriteTargets("const target = 'G:/proj/out.txt';\nawait fs.writeFileSync(target, data);"), [], 'a variable destination stays unresolved instead of becoming a wrong target');
-  assert.deepEqual(codeWriteTargets("const cfg = '/etc/app.conf';\nconst url = 'https://example.com/a/b';"), [], 'path-like literals outside a write are not targets');
-  assert.deepEqual(codeWriteTargets("await fs.writeFileSync('https://example.com/x', body);"), [], 'URLs are not filesystem targets');
-}
-
-// 0.8.11: an unresolved run_code target follows taskUnresolvedTarget (default warn).
-{
-  const task = { id: 'task-policy', goal: 'scope', scope: ['G:/work'], exclusions: ['G:/work/private'], status: 'active', sourceSeq: 3, confirmedSeq: 3, updatedSeq: 3 };
-  const state = emptyState({ cwd: 'G:/work' });
-  state.task = task;
-  const run = (code, config) => decideTask({ state, toolName: 'run_code', code, config: Object.assign({ taskGate: true }, config) });
-  assert.equal(run("await fs.writeFileSync('G:/work/ok.txt', data);").allow, true, 'an in-scope literal target must pass');
-  const outside = run("await fs.writeFileSync('G:/other/x.txt', data);");
-  assert.equal(outside.allow, false, 'an out-of-scope literal target must be denied');
-  assert.match(outside.reason, /outside the active task scope/);
-  const unresolved = run("const target = process.argv[2];\nawait fs.writeFileSync(target, data);");
-  assert.equal(unresolved.allow, true, 'the default warn policy allows an unresolved target');
-  assert.equal(unresolved.warnings.length, 1);
-  assert.match(unresolved.warnings[0], /cannot be resolved/);
-  const denied = run("const target = process.argv[2];\nawait fs.writeFileSync(target, data);", { taskUnresolvedTarget: 'deny' });
-  assert.equal(denied.allow, false, 'the deny policy blocks an unresolved target');
-  assert.match(denied.reason, /cannot be resolved/);
-  const silent = run("const target = process.argv[2];\nawait fs.writeFileSync(target, data);", { taskUnresolvedTarget: 'allow' });
-  assert.equal(silent.allow, true);
-  assert.equal(silent.warnings, undefined, 'the allow policy stays silent');
-}
 // 0.8.11: PTC runs nested tools inside run_code, so their results arrive as
 // tool/ptc-dispatch. The audit must project there too, otherwise indexGate
 // stays "missing" and compress is blocked forever.

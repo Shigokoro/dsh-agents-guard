@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.9.0
+
+- Remove the whole task/change management group. `agents_task`, `agents_evidence`, `agents_change`, `agents_check`, and `agents_recovery` are no longer registered; `taskGate`, `evidenceGate`, `impactGate`, `verificationGate`, and `recoveryGate` (with `taskGateTools`, `impactGateTools`, `maxEvidence`, and `taskUnresolvedTarget`) are gone from the config schema, defaults, effective config, settings page, system prompts, and tests. A profile that still carries those keys is tolerated but nothing reads them. The settings page and the card now describe three groups: continuity, reasoning, and memory.
+- Why: the five gates defaulted to false but an old profile could still enable them, and `taskGate` required a confirmation the card UI could not produce. A session could be unable to write while the settings page looked harmless. Removing the group removes that failure mode instead of documenting around it.
+- Compression no longer deadlocks on a stale handoff. Before `decideContinuity` reads the continuity state, the guard calls `autoHandoff(state, config)` when the saved handoff is missing, stale, or incomplete, stores the capsule in the live overlay and the projection, and writes the sidecar when `writeContinuity` is on. The capsule carries `authority: "host-auto"`, `auto: true`, a `next` derived from the latest user message or open question, and an explicit risk line saying it was host-generated and not model-distilled. A later check reads it as ready, so compression proceeds.
+- `buildCard` and `buildContinuity` no longer render task status, change plans, checks, or recovery baselines. The continuity card keeps open questions, recent requirements/decisions, changed files, and the handoff fields.
+- `agents_index action=audit` now treats `llmEntries`, `decisions/openItems`, and `changedFiles` as the advisory sections. `requirements/userLog` remains the only critical section. The old `task/llmEntries/changes` and `changedFiles/checks` labels are gone, and the `agents_index` counts no longer report task/evidence/change/check/recovery.
+- `agents_guard_dev` `self_test` drops the task and impact/recovery/verification cases, keeps the index and continuity cases, and adds a host-capsule refresh case. It still runs 14 deterministic cases. `simulate` no longer accepts `task`; the remaining scenarios are `reasoning`, `risk`, `recall`, `record`, `compress`, `continuity`, and `memory`.
+- README, README.zh, DETAIL, and COMPATIBILITY were updated to the removed surface and the automatic capsule. The stale `four groups` and `six gates` claims are gone.
+- Version bumped to 0.9.0. `npm run check` and `npm test` (`core`, `guard`, `client`) pass.
+
 ## 0.8.11
 
 - Add `taskUnresolvedTarget` (`allow|warn|deny`, default `warn`). A mutating `run_code` call used to skip the scope and exclusion check whenever no `file_path`/`path`/`filename` was present, because the destination sits inside `code`. `decideTask` now extracts the write targets it can see and flags the rest: `deny` blocks `run_code` with an unresolved target, `warn` (default) allows it and records a warning, `allow` stays silent. Other mutating tools keep passing in every mode because their commands are opaque by nature.

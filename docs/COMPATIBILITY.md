@@ -23,8 +23,8 @@
 ## 2. 不使用上下文压缩插件时
 
 1. Guard 不会因为没有 `compress` 工具而拒绝加载或拒绝普通写入；`denyCompress`、`continuityGate`、`indexGate` 只对名为 `compress` 的工具生效。
-2. 索引、`agents_memory`、`agents_task`、`agents_evidence`、`agents_change`、`agents_check`、`agents_recovery`、`agents_verify`、`agents_handoff` 仍正常工作。
-3. 长任务仍建议用 `agents_task steps` + 每步 `agents_handoff save`；如果其他机制会清空/压缩上下文，先保存接续，再从 `AGENT_CONTINUITY.md` 或下一轮接续卡恢复。
+2. 索引、`agents_memory`、`agents_index`、`agents_verify`、`agents_handoff` 仍正常工作。0.9.0 已移除任务/证据/变更/检查/恢复五个工具与对应门控。
+3. 长任务仍建议在步骤边界调用 `agents_handoff save`；如果其他机制会清空/压缩上下文，先保存接续，再从 `AGENT_CONTINUITY.md` 或下一轮接续卡恢复。Guard 自己的 `compress` 守卫在接续过期时会自动生成 host capsule（`authority=host-auto`），但其他压缩工具不会触发它。
 4. 没有 `tokenMeter` 时不会自动提醒 75%；这是**明确的能力缺失**，不是“已经安全工作”。需要用户或调用方在步骤边界主动 handoff。
 5. Guard 不会拦截其他插件/宿主使用不同工具名执行的压缩；如果它们会丢上下文，仍然需要手动 handoff。这是当前边界，不是完整保证。
 

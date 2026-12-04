@@ -1,13 +1,13 @@
 {
   "name": "@local/dsh-agents-guard",
-  "version": "0.8.11",
+  "version": "0.9.0",
   "private": true,
   "type": "module",
   "scripts": {
     "check": "node --check lib/core.mjs && node --check lib/index.mjs && node --check lib/client.js && node --check test/core.test.mjs && node --check test/guard.test.mjs && node --check test/client.test.mjs",
     "test": "node test/core.test.mjs && node test/guard.test.mjs && node test/client.test.mjs"
   },
-  "description": "Maintains a session index, records distilled model memory, requires task scope/evidence/impact/verification/recovery/index audits before mutating calls, and preserves a handoff across compression.",
+  "description": "Maintains a session index, records distilled model memory, gates recall/record/reasoning, refreshes a host capsule for stale handoffs, and denies unsafe compression.",
   "license": "MIT",
   "dependencies": {
     "@deepseek-ai/schemastery": "^3.19.0"

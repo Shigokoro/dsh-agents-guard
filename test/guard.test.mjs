@@ -175,19 +175,6 @@ const memoryNote = await memoryNoteTool.execute({ action: 'add', kind: 'requirem
 assert.match(memoryNote.note, /writeIndex is off|not updated/, 'memory-off note must not claim an index write');
 assert.match(memoryNote.note, /will not survive a restart/, 'memory-off note must state that the entry is session-only');
 
-const recoveryState = makeState();
-recoveryState.changes = [{ id: 'chg-test', target: 'C:/work', invariants: ['keep'], status: 'planned' }];
-h = harness({ pressureTokens: 10000, contextWindow: 100000, state: recoveryState });
-await apply(h.ctx, strict);
-const recoveryTool = h.getTools().agents_recovery;
-assert.ok(recoveryTool, 'agents_recovery must be registered');
-await assert.rejects(
-  recoveryTool.execute({ action: 'baseline', baseline: 'backup.zip' }, { agent: { id: 's1' } }),
-  /changeId/,
-);
-const recovery = await recoveryTool.execute({ action: 'baseline', changeId: 'chg-test', baseline: 'backup.zip' }, { agent: { id: 's1' } });
-assert.equal(recovery.recovery.changeId, 'chg-test', 'baseline must bind the requested change');
-
 const noFsState = makeState();
 noFsState.cwd = process.cwd();
 noFsState.reasoningQuestions = [{ id: 'q-nofs-0', seq: 2, lastSeenSeq: 2, text: '服务缺失时怎么办？', source: 'summary', status: 'open', askedSeq: 0, resolvedSeq: 0, evidence: '' }];
@@ -245,47 +232,6 @@ liveHarness.getHandlers()['loader/volatile-update']();
 assert.ok(liveHarness.getGuard()({ name: 'write', agent: { id: 's1' }, arguments: {} }), 'turning developer mode off must restore the gate immediately');
 
 
-// Runtime task state must update before the next tool call inside the same program.
-{
-  const state = makeState();
-  state.task = { id: 'task-live-1', goal: 'test', scope: ['C:/work'], exclusions: [], status: 'active', sourceSeq: 2, confirmedSeq: 2 };
-  h = harness({ pressureTokens: 10000, contextWindow: 100000, state });
-  await apply(h.ctx, { taskGate: true });
-  const tools = h.getTools();
-  assert.equal(h.getGuard()({ name: 'write', agent: { id: 's1' }, arguments: { file_path: 'C:/work/x.txt' } }), undefined, 'active task should allow an in-scope write');
-  const closed = await tools.agents_task.execute({ action: 'close' }, { agent: { id: 's1' } });
-  assert.equal(closed.task.status, 'closed');
-  const denied = h.getGuard()({ name: 'write', agent: { id: 's1' }, arguments: { file_path: 'C:/work/x.txt' } });
-  assert.ok(denied && /taskGate/.test(denied.reason), 'close must take effect before the next tool call, not after the program ends');
-  h.getHandlers()['session/event'](h.getSession(), { type: 'turn/start', data: { turn: 1 } });
-  const stillDenied = h.getGuard()({ name: 'write', agent: { id: 's1' }, arguments: { file_path: 'C:/work/x.txt' } });
-  assert.ok(stillDenied && /taskGate/.test(stillDenied.reason), 'a stale active projection must not revive a closed live task');
-}
-
-// Starting and confirming a new scope in one program must replace the old scope immediately.
-{
-  const state = makeState();
-  state.lastUserText = '确认执行';
-  h = harness({ pressureTokens: 10000, contextWindow: 100000, state });
-  await apply(h.ctx, { taskGate: true });
-  const tools = h.getTools();
-  const started = await tools.agents_task.execute({ action: 'start', goal: 'new scope', scope: ['C:/work/new'] }, { agent: { id: 's1' } });
-  assert.ok(started.task.id, 'start must return a stable task id');
-  const startedStatus = await tools.agents_task.execute({ action: 'status' }, { agent: { id: 's1' } });
-  assert.equal(startedStatus.authorization.taskId, started.task.id, 'status must expose the proposed task id');
-  const confirmed = await tools.agents_task.execute({ action: 'confirm' }, { agent: { id: 's1' } });
-  assert.equal(confirmed.task.status, 'active');
-  assert.ok(confirmed.task.id, 'confirm must preserve the task id');
-  const activeStatus = await tools.agents_task.execute({ action: 'status' }, { agent: { id: 's1' } });
-  assert.equal(activeStatus.authorization.taskId, confirmed.task.id, 'status must expose the active task id');
-  assert.ok(activeStatus.authorization.taskId, 'status authorization must never contain an undefined task id');
-  assert.equal(h.getGuard()({ name: 'write', agent: { id: 's1' }, arguments: { file_path: 'C:/work/new/x.txt' } }), undefined, 'the new scope must be active immediately');
-  assert.ok(h.getGuard()({ name: 'write', agent: { id: 's1' }, arguments: { file_path: 'C:/work/old/x.txt' } }), 'the old scope must not survive the update');
-  state.task = { id: 'task-stale-projection', goal: 'stale projection', scope: ['C:/work/new'], exclusions: [], status: 'proposed', sourceSeq: 2, confirmedSeq: 0, updatedSeq: 0 };
-  h.getHandlers()['session/event'](h.getSession(), { type: 'turn/start', data: { turn: 1 } });
-  assert.equal(h.getGuard()({ name: 'write', agent: { id: 's1' }, arguments: { file_path: 'C:/work/new/x.txt' } }), undefined, 'a stale proposed projection must not clear the live active task');
-}
-
 // Continuity: threshold reminder, handoff tool, and step plan.
 {
   const state = makeState();
@@ -313,12 +259,6 @@ assert.ok(liveHarness.getGuard()({ name: 'write', agent: { id: 's1' }, arguments
   const cleared = await tools.agents_handoff.execute({ action: 'clear' }, { agent: { id: 's1' } });
   assert.equal(cleared.ok, true);
   assert.equal((await tools.agents_handoff.execute({ action: 'status' }, { agent: { id: 's1' } })).status, 'missing');
-  const plan = await tools.agents_task.execute({ action: 'start', goal: 'ship', scope: ['C:/work'], steps: ['S1', 'S2', 'S3'] }, { agent: { id: 's1' } });
-  assert.ok(plan.task.id, 'a step plan must have a stable task id');
-  assert.deepEqual(plan.task.steps, ['S1', 'S2', 'S3']);
-  const planStatus = await tools.agents_task.execute({ action: 'status' }, { agent: { id: 's1' } });
-  assert.ok(planStatus.authorization.taskId, 'the step plan status must have a task id');
-  assert.deepEqual(planStatus.task.steps, ['S1', 'S2', 'S3'], 'the step plan must survive in the live status');
 }
 
 // A7: the on-disk index must feed the card of a restarted process.
@@ -386,21 +326,6 @@ assert.ok(liveHarness.getGuard()({ name: 'write', agent: { id: 's1' }, arguments
     if (previousHome === undefined) delete process.env.DSH_HOME; else process.env.DSH_HOME = previousHome;
     fsSync.rmSync(home, { recursive: true, force: true });
   }
-}
-
-// A8: with no live task cache the gate must read the authoritative projection.
-{
-  const projected = makeState();
-  projected.task = { id: 'task-projected', goal: 'projected scope', scope: ['C:/work/projected'], exclusions: [], status: 'proposed', sourceSeq: 2, confirmedSeq: 0, updatedSeq: 0 };
-  const h8 = harness({ pressureTokens: 10000, contextWindow: 100000, state: projected, sessionId: 's-task-a8' });
-  await apply(h8.ctx, { taskGate: true });
-  const gateFor = (file) => h8.getGuard()({ name: 'write', agent: { id: 's-task-a8' }, arguments: { file_path: file } });
-  assert.ok(gateFor('C:/work/projected/x.txt'), 'a proposed task is not authorization');
-  projected.task.status = 'active';
-  assert.equal(gateFor('C:/work/projected/x.txt'), undefined, 'an active projected task must authorize its own scope without a live cache');
-  assert.ok(gateFor('C:/work/other/x.txt'), 'the projected scope must still be enforced');
-  projected.task.status = 'closed';
-  assert.ok(gateFor('C:/work/projected/x.txt'), 'a closed projected task must not authorize writes');
 }
 
 // 0.8.11: the index is replaced atomically, and a failed write leaves no temp file.
@@ -521,4 +446,24 @@ assert.ok(liveHarness.getGuard()({ name: 'write', agent: { id: 's1' }, arguments
   await fsp.rm(pendingRoot, { recursive: true, force: true });
 }
 
+// 0.9.0: the removed workflow group is gone from the tool registry, and a stale
+// handoff no longer blocks compression: the host capsule is auto-refreshed first.
+{
+  const hGone = harness({ pressureTokens: 10000, contextWindow: 100000, state: makeState(), sessionId: 's-gone' });
+  await apply(hGone.ctx, { developerMode: true });
+  for (const name of ['agents_task', 'agents_evidence', 'agents_change', 'agents_check', 'agents_recovery']) {
+    assert.equal(hGone.getTools()[name], undefined, name + ' must not be registered');
+  }
+  const staleState = makeState();
+  staleState.lastUserSeq = 9;
+  staleState.continuity = { status: 'stale', next: 'old step', lastUserSeq: 1, savedSeq: 1 };
+  const hAuto = harness({ pressureTokens: 10000, contextWindow: 100000, state: staleState, sessionId: 's-auto' });
+  await apply(hAuto.ctx, { continuityGate: true, writeContinuity: false, compressPressureRatio: 0.75 });
+  const verdict = hAuto.getGuard()({ name: 'compress', agent: { id: 's-auto' }, arguments: {} });
+  assert.ok(!verdict || !/continuityGate/.test(String(verdict.reason || '')), 'a stale handoff must be auto-refreshed instead of blocking compression');
+  const after = staleState.continuity;
+  assert.equal(after.status, 'ready', 'auto refresh must persist a ready handoff');
+  assert.equal(after.authority, 'host-auto', 'auto refresh must be labelled host-auto');
+  assert.equal(after.lastUserSeq, 9, 'auto refresh must cover the latest user message');
+}
 console.log('guard tests passed');

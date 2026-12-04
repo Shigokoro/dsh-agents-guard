@@ -1,7 +1,27 @@
-# 未验证声明（0.8.11）
+# 未验证声明（0.8.11 历史）
+
+> **0.9.0 变更**：workflow 组（`agents_task`/`agents_evidence`/`agents_change`/`agents_check`/`agents_recovery` 与五个 Gate）已整体移除。本文件下半部分的 0.8.11 清单只作历史；0.9.0 的验证边界见下面的「0.9.0」节。
 
 > 本文件是 0.8.11 源码的显式未验证声明。它不是安全认证，也不代表所有声明都经过独立复现。
 > 适用范围：dsh-agents-guard 0.8.11；本轮收尾审查见 `docs/REVIEW-0.8.11-20261128.md`，历史审查见 `docs/REVIEW-0.8.1-20261122.md`；真实会话 live 证据见 `docs/LIVE-TEST-2026-11-22.md`。
+
+
+## 0.9.0
+
+已验证（2026-12-05，本机）：
+
+- `npm run check` 与 `npm test` 全绿（core/guard/client 三套件）；`GUARD_BUILD` 与 `package.json` 均为 0.9.0。
+- `runGuardSelfTest()` 直调 14/14 通过，其中「a stale handoff is refreshed by a host capsule」验证 `autoHandoff` 产出 `authority=host-auto`、`auto=true`、覆盖最新 user seq 且状态为 ready。
+- 热加载后的真实会话：`agents_handoff action=status` 返回 `build: "0.9.0"`；工具注册表中已没有 `agents_task/evidence/change/check/recovery`，仍有 `agents_handoff/index/memory/verify/guard_dev`。
+- `test/guard.test.mjs` 覆盖 stale handoff 下 compress 的 guard 判定：不再返回 continuityGate 拒绝，且投影更新为 ready/host-auto。
+- 设置页三组渲染、索引审计 advisory 新区块名（llmEntries/decisions/changedFiles）、self-test 无任务/账本用例，均由测试覆盖。
+
+未验证：
+
+- **真实 compress 调用**：没有在本会话再跑一次会实际折叠上下文的 compress；自动 capsule 的 live 端到端（hook → sidecar → 下一次 status）只有测试容器证据。
+- **真实设置页点击保存**：三组渲染与保存转换有测试，但没有在 DSH 设置页实际点击并观察下一次 guard 调用。
+- **Windows 重启后的 0.9.0 持久化**：0.8.11 的原子写与重启结论不自动适用于本次结构改动；未做重启复测。
+- **浏览器渲染**：没有用真实浏览器核对设置页视觉。
 
 ## 已验证
 
