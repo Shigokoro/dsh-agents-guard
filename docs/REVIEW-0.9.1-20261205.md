@@ -30,8 +30,8 @@
 ## 4. 真实 Host 验证与边界
 
 - 已做：本机 DSH 会话通过 HMR 加载 0.9.1 后，`agents_handoff status` 返回 `build: "0.9.1"`、`status: "ready"`、`gateReady: true`、`contentComplete: true`、`missing: []`。
-- 0.9.0→0.9.1 代码生效期间本会话执行过一次真实压缩并成功；当时 `GUARD_BUILD` 尚未升到 0.9.1，因此不作为 0.9.1 的完整 live 验收。
-- 未做：Windows 重启后的持久化复测；设置页真实点击保存；浏览器视觉核对；JSON rename 失败的真实占用注入（代码路径已审阅，未做故障注入）。这些均列在 `docs/UNVERIFIED.md` 的 0.9.1 节。
+- 本会话在 0.9.1 构建下执行过一次真实 `compress`（02:30，成功折叠 128407 tokens）；但活动 profile 的 agents-guard 配置为 `developerMode: true`，守卫整体旁路，压缩前没有进入 auto-refresh 分支，`AGENT_CONTINUITY.json` 仍是 `cleared: true`。因此这次只证明插件加载与压缩工具链，不构成 continuityGate 自动刷新的 live 证据。
+- 未做：`developerMode: false` 下的真实 auto-refresh→compress→重载恢复；Windows 重启后的持久化复测；设置页真实点击保存；浏览器视觉核对；JSON rename 失败的真实占用注入（代码路径已审阅，未做故障注入）。这些均列在 `docs/UNVERIFIED.md` 的 0.9.1 节。
 
 ## 5. 未做与禁止顺手扩展
 
