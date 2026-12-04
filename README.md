@@ -6,7 +6,7 @@ A DSH bundle that maintains a session index, accepts model-written memory entrie
 
 ## What changed in 0.9.x
 
-- Removed the workflow ledger group: `agents_task`, `agents_evidence`, `agents_change`, `agents_check`, and `agents_recovery` are no longer registered, and the task/impact/verification/recovery gates are gone.
+- Removed the workflow ledger group: `agents_task`, `agents_evidence`, `agents_change`, `agents_check`, and `agents_recovery` are no longer registered, and the task/evidence/impact/verification/recovery gates are gone.
 - Compression no longer locks on a stale handoff: before the continuity gate reads it, the guard writes a host-generated capsule covering the latest user sequence, persists it to `AGENT_CONTINUITY.json`, then allows compression. `gateReady` and `contentComplete` are reported separately.
 - 0.9.1 redacts `step`/`next`/`note` on every path and always writes the JSON sidecar; `writeContinuity` only controls the Markdown view.
 

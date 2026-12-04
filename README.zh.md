@@ -6,7 +6,7 @@
 
 ## 0.9.x 变更
 
-- 移除 workflow 账本组：`agents_task` / `agents_evidence` / `agents_change` / `agents_check` / `agents_recovery` 不再注册，任务、影响、验证、恢复门控一并移除。
+- 移除 workflow 账本组：`agents_task` / `agents_evidence` / `agents_change` / `agents_check` / `agents_recovery` 不再注册，任务、证据、影响、验证、恢复门控一并移除。
 - 压缩不再被过期接续卡锁死：守卫先用宿主投影生成覆盖最新用户序号的自动接续卡，写入 `AGENT_CONTINUITY.json` 后放行；status 分开报告 `gateReady` 与 `contentComplete`。
 - 0.9.1 对 `step`/`next`/`note` 全链路脱敏；JSON 侧车始终写入，`writeContinuity` 只控制 Markdown。
 
