@@ -13,12 +13,12 @@
 - `npm run check` 与 `npm test` 全绿（core/guard/client 三套件）；`GUARD_BUILD` 与 `package.json` 均为 0.9.1。
 - 0.9.1 新增回归：自动刷新在 `writeContinuity=false` 时仍写 `AGENT_CONTINUITY.json` 且不写 Markdown；JSON/Markdown 均不含原始 `github_pat_`；手动 save/clear 遵守 Markdown 开关；fresh harness 从 JSON 恢复为 `status=ready`、`source=persisted`；`agents_handoff status` 返回 `gateReady` 与 `contentComplete`；压力提醒/系统提示/工具描述使用有效阈值且不含 task/change/check/recovery 旧文案。
 - 真实会话热加载后：`agents_handoff action=status` 返回 `build: "0.9.1"`、`status: "ready"`、`gateReady: true`、`contentComplete: true`、`missing: []`。
-- 本会话在 0.9.1 构建下执行过一次真实 `compress`（02:30，成功折叠一个块）；但活动 profile 的 agents-guard 配置为 `developerMode: true`，压缩绕过全部守卫，auto-refresh 分支未执行，`AGENT_CONTINUITY.json` 仍为 `cleared: true`。因此该次不作为 continuityGate 放行证据。
+- 真实 `developerMode: false` 自动刷新（2026-12-05 02:35）：压缩前 `agents_handoff status` 为 stale（`lastUserSeq: 5382`，`savedSeq: 4821`，仅覆盖 `4657`）；执行真实 `compress` 成功折叠 `39585` tokens，守卫写入 `AGENT_CONTINUITY.json`（`authority: "host-auto"`、`auto: true`、`savedSeq/lastUserSeq: 5382`）与 Markdown；压缩后 status 为 `ready`、`gateReady: true`、`contentComplete: true`。
+- 侧车重载：独立 Node 进程重新 `apply()` 0.9.1，以同一 cwd 读取侧车，status 返回 `ready`、`source: "persisted"`、`authority: "host-auto"`、`savedSeq: 5382`；这不是结束 DSH 进程后的真实重启。
 
 未验证：
 
-- **developerMode=false 下的真实自动刷新链路**：没有在关闭旁路的 profile 下复测 stale handoff → auto-refresh 写 sidecar → compress 放行。
-- **Windows 重启后的 0.9.1 持久化**：JSON 侧车有 fresh-harness 读取测试，但没有真实结束 DSH 进程再启动后读取。
+- **Windows 重启后的 0.9.1 持久化**：JSON 侧车有 fresh-harness 与独立 Node 进程读取，但没有真实结束 DSH 进程再启动后读取。
 - **自动刷新写侧车失败的真实故障注入**：temp+rename 的失败分支只做了代码审阅，没有用文件占用/只读目录制造 rename 失败。
 - **真实设置页点击保存**：没有在 DSH 设置页实际点击并观察下一次 guard 调用。
 - **浏览器渲染**：没有用真实浏览器核对设置页视觉。

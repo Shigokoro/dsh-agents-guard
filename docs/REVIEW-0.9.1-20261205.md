@@ -2,7 +2,7 @@
 
 日期：2026-12-05（Asia/Shanghai）
 基线：`771f0e1`（0.9.0 本地提交，未 push）
-代码与文档提交：`4e6fd68`；live 边界补记：`3c94774`（均未 push）
+代码与文档提交：`4e6fd68`；live 边界补记：`3c94774`；live 验收补记见第 4 节（均未 push）
 范围：只收稳 0.9.0 的自动接续链路；不拆 core/index，不改工具契约。
 
 ## 1. 审查结论对应
@@ -30,9 +30,10 @@
 
 ## 4. 真实 Host 验证与边界
 
-- 已做：本机 DSH 会话通过 HMR 加载 0.9.1 后，`agents_handoff status` 返回 `build: "0.9.1"`、`status: "ready"`、`gateReady: true`、`contentComplete: true`、`missing: []`。
-- 本会话在 0.9.1 构建下执行过一次真实 `compress`（02:30，成功折叠 128407 tokens）；但活动 profile 的 agents-guard 配置为 `developerMode: true`，守卫整体旁路，压缩前没有进入 auto-refresh 分支，`AGENT_CONTINUITY.json` 仍是 `cleared: true`。因此这次只证明插件加载与压缩工具链，不构成 continuityGate 自动刷新的 live 证据。
-- 未做：`developerMode: false` 下的真实 auto-refresh→compress→重载恢复；Windows 重启后的持久化复测；设置页真实点击保存；浏览器视觉核对；JSON rename 失败的真实占用注入（代码路径已审阅，未做故障注入）。这些均列在 `docs/UNVERIFIED.md` 的 0.9.1 节。
+- 已做（2026-12-05 02:35，`developerMode: false`）：压缩前 `agents_handoff status` 为 `stale`（`lastUserSeq: 5382`，`savedSeq: 4821`，仅覆盖 `4657`）；执行真实 `compress` 成功折叠 `39585` tokens。守卫在压缩前自动刷新接续卡：`AGENT_CONTINUITY.json` 的 `authority: "host-auto"`、`auto: true`、`savedSeq/lastUserSeq: 5382`，`AGENT_CONTINUITY.md` 同步写入；压缩后 `agents_handoff status` 返回 `status: "ready"`、`gateReady: true`、`contentComplete: true`、`source: "live"`。
+- 重载恢复：独立 Node 进程重新 `apply()` 0.9.1，以同一 cwd 读取侧车，`agents_handoff status` 返回 `status: "ready"`、`source: "persisted"`、`authority: "host-auto"`、`savedSeq: 5382`；这不是结束 DSH 进程后的真实重启。
+- 脱敏抽检：对生成的 JSON 与 Markdown 做 `github_pat_`/`ghp_`/`sk-`/`AKIA`/私钥块正则扫描，均无命中。
+- 未做：真实结束 DSH 进程再启动后的读取；设置页真实点击保存；浏览器视觉核对；JSON rename 失败的真实占用注入（代码路径已审阅，未做故障注入）。这些均列在 `docs/UNVERIFIED.md` 的 0.9.1 节。
 
 ## 5. 未做与禁止顺手扩展
 
