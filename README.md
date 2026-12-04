@@ -2,7 +2,13 @@
 
 A DSH bundle that maintains a session index, accepts model-written memory entries, and blocks compression or mutating tools while a reasoning question is unresolved. It includes a Host entry and a small web settings page.
 
-> Verification status (0.8.11): **not fully verified**. See [docs/UNVERIFIED.md](docs/UNVERIFIED.md) for the explicit list of verified and unverified behavior; absence from that list is not a guarantee.
+> Verification status (0.9.1): **not fully verified**. See [docs/UNVERIFIED.md](docs/UNVERIFIED.md) for the explicit list of verified and unverified behavior; absence from that list is not a guarantee.
+
+## What changed in 0.9.x
+
+- Removed the workflow ledger group: `agents_task`, `agents_evidence`, `agents_change`, `agents_check`, and `agents_recovery` are no longer registered, and the task/impact/verification/recovery gates are gone.
+- Compression no longer locks on a stale handoff: before the continuity gate reads it, the guard writes a host-generated capsule covering the latest user sequence, persists it to `AGENT_CONTINUITY.json`, then allows compression. `gateReady` and `contentComplete` are reported separately.
+- 0.9.1 redacts `step`/`next`/`note` on every path and always writes the JSON sidecar; `writeContinuity` only controls the Markdown view.
 
 ## What it does
 
@@ -12,8 +18,7 @@ A DSH bundle that maintains a session index, accepts model-written memory entrie
 - Registers agents_index for on-demand index retrieval: the compact card, the generated Markdown block, counts, and the current open reasoning questions, without opening the file by hand.
 - Registers agents_memory so the model can record a distilled conclusion, requirement, open item, error, or assumption. It accepts at most `memoryTextMax` characters (default 600) in the model's own words and rejects transcript-like copies; raw user messages remain searchable through agents_index (`userLog`, labelled `raw-user-message`) instead of being duplicated as memory. The host sets source=model and authority=model-inferred (or assumption); the model cannot claim user-confirmed or tested. A successful tool result adds the entry to the next card and to the Markdown index. User messages are indexed as user-stated; decisions and verified facts should still cite evidence.
 - Adds recall-first and record-first guards. A history question must call agents_index before session_search or another fallback search; session_search is denied until the index was queried. A new requirement, correction, decision, or acceptance criterion must be recorded with agents_memory before write/edit/pwsh/compress or a mutating run_code. In PTC, the record call must be exactly one agents_memory call; both a JSON object and an ordinary JavaScript object literal are recognized by the safe-call parser. Read-only run_code, including multiple read calls, is allowed without prior recording and does not count as ambiguity.
-This is a heuristic scope check, not a security boundary.
-- Adds context continuity (`continuityGate`, default true). At a step boundary the model calls `agents_handoff save` (step/next/preserve/discard/risks). A missing, stale, or incomplete handoff no longer blocks compression: before the continuity gate reads it, the guard writes a host-generated capsule from the session projection, marked `authority=host-auto` and labelled as not model-distilled, then allows compression. At or above `compressPressureRatio` the host projection is also allowed as the emergency fallback. The continuity card and `AGENT_CONTINUITY.md` distinguish host-projected state from model-distilled notes; after compression, resume from the card and do not redo completed operations.do not redo completed operations.
+- Adds context continuity (`continuityGate`, default true). At a step boundary the model calls `agents_handoff save` (step/next/preserve/discard/risks). A missing, stale, or incomplete handoff no longer blocks compression: before the continuity gate reads it, the guard writes a host-generated capsule from the session projection, marked `authority=host-auto` and labelled as not model-distilled, then allows compression. At or above `compressPressureRatio` the host projection is also allowed as the emergency fallback. The continuity card and `AGENT_CONTINUITY.md` distinguish host-projected state from model-distilled notes; after compression, resume from the card and do not redo completed operations.
 - Works without a context-compression plugin. The compression-only gates (`denyCompress`, `continuityGate`, `indexGate`) do not run when no `compress` tool exists; index, memory, verify, and handoff tools remain available. Without `tokenMeter`, there is no pressure reminder or exemption, so call `agents_handoff save` at step boundaries; if a tool named `compress` is later present, the guard refreshes a stale handoff before it runs. Other compression tools with different names are not intercepted.
 - Registers a tool guard for compress. `denyCompress` is fixed on and cannot be switched off. The guard denies the call when the card was not injected for the current turn, or when the latest user message arrived after the injected card. A session with no card at all is allowed only by the fixed internal fallback (`legacyCompressWithoutCard`, always true); it is not a settings-page switch. Exception: when the official `tokenMeter.contextPressure()` reports `pressureTokens / contextWindow` at or above `compressPressureRatio` (default 0.75), compress is allowed even if the card is stale or the reasoning gate is open.
 - Does not treat a user question as ambiguity. A question is only a request for information; ambiguity means the same request has multiple plausible interpretations that would change the implementation direction. In that case, ask before acting. The reasoning gate below covers unresolved questions in the model's own reasoning; it never blocks direct read-only tools.
@@ -111,6 +116,8 @@ Run the check and the full suite:
 
     npm run check
     npm test
+
+0.9.1 live check (2026-12-05, `developerMode: false`): after a stale handoff, a real `compress` wrote `AGENT_CONTINUITY.json` with `authority=host-auto` and the latest user sequence, then succeeded; a fresh plugin process recovered it with `source=persisted`. See [docs/REVIEW-0.9.1-20261205.md](docs/REVIEW-0.9.1-20261205.md) and [docs/UNVERIFIED.md](docs/UNVERIFIED.md) for the remaining environment-level gaps.
 
 Live activation requires a new DSH session or a restart. Verify that:
 

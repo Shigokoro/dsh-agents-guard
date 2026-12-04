@@ -1,8 +1,14 @@
 # dsh-agents-guard
 
-> **验证状态（0.8.11）：未完全验证。** 已验证/未验证项见 [docs/UNVERIFIED.md](docs/UNVERIFIED.md)；未列出不等于保证。
+> **验证状态（0.9.1）：未完全验证。** 已验证/未验证项见 [docs/UNVERIFIED.md](docs/UNVERIFIED.md)；未列出不等于保证。
 
-> DSH Host 插件：确定性会话索引 + 压缩前拦截 + 思考疑问/风险闸门。折叠逻辑不调用 LLM；风险出现时可一次性调用当前模型做独立审查。
+> DSH Host 插件：确定性会话索引 + 提炼记忆 + 接续/压缩守卫 + 思考疑问/风险闸门。折叠逻辑不调用 LLM；风险出现时可一次性调用当前模型做独立审查。
+
+## 0.9.x 变更
+
+- 移除 workflow 账本组：`agents_task` / `agents_evidence` / `agents_change` / `agents_check` / `agents_recovery` 不再注册，任务、影响、验证、恢复门控一并移除。
+- 压缩不再被过期接续卡锁死：守卫先用宿主投影生成覆盖最新用户序号的自动接续卡，写入 `AGENT_CONTINUITY.json` 后放行；status 分开报告 `gateReady` 与 `contentComplete`。
+- 0.9.1 对 `step`/`next`/`note` 全链路脱敏；JSON 侧车始终写入，`writeContinuity` 只控制 Markdown。
 
 ## 能力
 
@@ -11,10 +17,9 @@
 - 每轮开始注入紧凑的“历史上下文卡”，明确标为历史上下文，不是新的用户指令。
 - `agents_memory` 记录**提炼后的**结论、要求、error、open item 或 assumption；长度上限由 `memoryTextMax` 控制（默认 600 字），必须是模型自己的话，不能粘贴原文或多行转录。原文仍通过 `agents_index` 的 `userLog` 搜索定位（结果标记 `raw-user-message`），不把记忆变成第二份原文。source 固定为 model，authority 由宿主派生为 model-inferred 或 assumption，模型不能自报 user-confirmed/tested。用户消息作为 user-stated 索引；verified/decision 仍应带 evidence。
 - 回忆优先与记录优先闸门：历史/回忆类问题必须先调用 `agents_index`，之后才允许 `session_search` 等 fallback；用户给出要求/纠错/决策/验收标准时，先用 `agents_memory` 写提炼记忆，之后才能执行写入或压缩；只读工具与只读 `run_code` 不需要先记录。PTC 下记录必须是恰好一条 `agents_memory` 调用；JSON 对象与普通 JavaScript 对象字面量都能被安全解析。普通问句不算歧义。
-范围检查是启发式，不是安全边界。
-- 上下文接续（`continuityGate` 默认 true）：步骤边界用 `agents_handoff save` 记录 step/next/preserve/discard/risks。接续卡缺失、过期或不完整不再把压缩锁死：读取接续状态前，守卫先用宿主投影生成自动接续卡（`authority=host-auto`，明确标注未经模型蒸馏），随后允许压缩；达到 `compressPressureRatio` 时同样允许宿主投影兜底。接续卡与 `AGENT_CONTINUITY.md` 区分宿主投影与模型提炼内容；压缩后按卡恢复，不重做已完成操作。不重做已完成操作。
+- 上下文接续（`continuityGate` 默认 true）：步骤边界用 `agents_handoff save` 记录 step/next/preserve/discard/risks。接续卡缺失、过期或不完整不再把压缩锁死：读取接续状态前，守卫先用宿主投影生成自动接续卡（`authority=host-auto`，明确标注未经模型蒸馏），随后允许压缩；达到 `compressPressureRatio` 时同样允许宿主投影兜底。接续卡与 `AGENT_CONTINUITY.md` 区分宿主投影与模型提炼内容；压缩后按卡恢复，不重做已完成操作。
 - 兼容无上下文压缩插件：没有 `compress` 工具时，压缩相关门控（`denyCompress`、`continuityGate`、`indexGate`）不会触发；索引、记忆、`agents_verify` 与 `agents_handoff` 仍可用。没有 `tokenMeter` 时没有压力提醒或豁免，需在步骤边界手动 `agents_handoff save`；若之后接入名为 `compress` 的工具，守卫会在其压缩前自动刷新过期接续卡；其他插件使用不同工具名的压缩不会被拦截。
-- 压缩前拦截：`denyCompress` 固定为开启，不提供关闭入口。本轮索引卡未注入，或最新用户消息晚于索引卡时，`compress` 被拒绝；旧会话在恢复后的首个 `turn/start` 或任意会话事件会补注入卡，另有固定的“无卡旧会话”兜底（`legacyCompressWithoutCard`，固定 true），避免插件在轮次中途加载时把 compress 锁死。例外：官方 `tokenMeter.contextPressure()` 的 `pressureTokens / contextWindow` 达到 `compressPressureRatio`（默认 0.8）时，`compress` 强制放行，即使索引卡过期或思考疑问闸门开启。
+- 压缩前拦截：`denyCompress` 固定为开启，不提供关闭入口。本轮索引卡未注入，或最新用户消息晚于索引卡时，`compress` 被拒绝；旧会话在恢复后的首个 `turn/start` 或任意会话事件会补注入卡，另有固定的“无卡旧会话”兜底（`legacyCompressWithoutCard`，固定 true），避免插件在轮次中途加载时把 compress 锁死。例外：官方 `tokenMeter.contextPressure()` 的 `pressureTokens / contextWindow` 达到 `compressPressureRatio`（默认 0.75）时，`compress` 强制放行，即使索引卡过期或思考疑问闸门开启。
 - 不把用户问句当歧义：问句只是信息请求；只有同一请求存在会改变实现方向的多解时才需要先提问。模型自己推理中的未解决疑问由下面的思考疑问闸门处理；它不会阻断直接只读工具。
 - 思考疑问闸门：每个未决疑问有独立 ID。存在未决疑问时，阻断 write/edit/pwsh/compress 与含写入的 `run_code`；只读 `run_code`（包括多句只读调用）放行。判定依据是代码里是否出现 tools.write/edit/pwsh/terminal/plugin_manager、fs 写入/重命名/删除/mkdir、child_process/spawn/exec 等变更 API。直接 read/glob/grep 与 `agents_verify` 永不被阻断。`agents_verify` 是宿主只读工具，只做 read_file/list_dir/grep；传 `questionId` 或 `questionIds`，一次成功解除所列全部 ID，未知 ID 通过 `missingIds` 返回。官方 `ask_user_question` 优先、其次 `ask_user`，两者都进入 WAITING，用户答复只解除被提问的疑问；`agents_memory` 只记录，不参与解除。
 - 用户问句（包括以 `【回答` 开头或包含 `→` 的消息）不会被当成歧义。
@@ -69,7 +74,7 @@ npm run check
 npm test
 ```
 
-`npm test` 覆盖思考触发词、批量 questionIds 解除、多疑问互不清除、失败验证不解除、只读/写入 run_code 分类、外层 run_code 解析、索引审计投影、索引门 fail-closed 行为、接续卡/接续门控/压力兜底/过期接续自动 host capsule、开发者模式、用户问句不触发闸门、三组配置迁移/有效配置非破坏性，以及设置页三组渲染和卡片/索引渲染。真实 profile 的 user 层迁移已核对：没有 group 字段时按子开关推导，不按 Schema 默认值关闭。
+`npm test` 覆盖思考触发词、批量 questionIds 解除、多疑问互不清除、失败验证不解除、只读/写入 run_code 分类、外层 run_code 解析、索引审计投影、索引门 fail-closed 行为、接续卡/接续门控/压力兜底/过期接续自动 host capsule、开发者模式、用户问句不触发闸门、三组配置迁移/有效配置非破坏性，以及设置页三组渲染和卡片/索引渲染。0.9.1 还覆盖自动刷新脱敏、`writeContinuity=false` 时仍写 JSON 侧车、fresh harness 重载恢复、`gateReady`/`contentComplete` 分离与旧 workflow 提示清理。真实 Host 已做 stale handoff → compress → host-auto 侧车 → 独立进程恢复；未做完整 DSH 重启等见 [docs/UNVERIFIED.md](docs/UNVERIFIED.md)。
 
 ## 仓库结构
 
@@ -85,4 +90,4 @@ npm test
 - 决策/未决项是关键词启发式，不是语义总结；依赖前回查原文。
 - `agents_memory` 只接受模型提炼后的结论（`memoryTextMax`，默认 600 字），不保存原文；确需原话时用 `agents_index` 搜索 `raw-user-message`。
 - 推理检测只覆盖显式不确定/自问句；可能漏掉隐含疑虑。`run_code` 的只读分类是字符串/API 模式匹配，不是完整沙箱；只读多句放行，但含写入、shell、插件变更或混淆绕过写法的代码仍应被拒绝。
-- 运行时记忆存在于当前进程；Markdown 索引会保留，重启后下一轮卡片不会自动从索引恢复记忆。
+- 已成功写入 Markdown 索引的记忆会在重启后的下一轮从索引恢复；仅存在于当前进程、索引写盘失败的待写条目不会自动恢复。
