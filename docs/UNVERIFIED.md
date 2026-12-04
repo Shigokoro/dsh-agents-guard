@@ -1,10 +1,26 @@
-# 未验证声明（0.8.11 历史）
+# 未验证声明（0.9.1 当前）
 
-> **0.9.0 变更**：workflow 组（`agents_task`/`agents_evidence`/`agents_change`/`agents_check`/`agents_recovery` 与五个 Gate）已整体移除。本文件下半部分的 0.8.11 清单只作历史；0.9.0 的验证边界见下面的「0.9.0」节。
+> **0.9.1 变更**：修复 0.9.0 自动接续链路的脱敏、JSON 侧车与 ready 语义问题；workflow 组仍保持移除。本文件下半部分的 0.8.11 清单只作历史；0.9.1 的验证边界见下面的「0.9.1」节。
 
-> 本文件是 0.8.11 源码的显式未验证声明。它不是安全认证，也不代表所有声明都经过独立复现。
-> 适用范围：dsh-agents-guard 0.8.11；本轮收尾审查见 `docs/REVIEW-0.8.11-20261128.md`，历史审查见 `docs/REVIEW-0.8.1-20261122.md`；真实会话 live 证据见 `docs/LIVE-TEST-2026-11-22.md`。
+> 本文件是 0.9.1 源码的显式未验证声明。它不是安全认证，也不代表所有声明都经过独立复现。
+> 适用范围：dsh-agents-guard 0.9.1；本轮审查见 `docs/REVIEW-0.9.1-20261205.md`，上一轮见 `docs/REVIEW-0.9.0-20261205.md`；历史审查见 `docs/REVIEW-0.8.11-20261128.md` 与 `docs/REVIEW-0.8.1-20261122.md`。
 
+
+## 0.9.1
+
+已验证（2026-12-05，本机）：
+
+- `npm run check` 与 `npm test` 全绿（core/guard/client 三套件）；`GUARD_BUILD` 与 `package.json` 均为 0.9.1。
+- 0.9.1 新增回归：自动刷新在 `writeContinuity=false` 时仍写 `AGENT_CONTINUITY.json` 且不写 Markdown；JSON/Markdown 均不含原始 `github_pat_`；手动 save/clear 遵守 Markdown 开关；fresh harness 从 JSON 恢复为 `status=ready`、`source=persisted`；`agents_handoff status` 返回 `gateReady` 与 `contentComplete`；压力提醒/系统提示/工具描述使用有效阈值且不含 task/change/check/recovery 旧文案。
+- 真实会话热加载后：`agents_handoff action=status` 返回 `build: "0.9.1"`、`status: "ready"`、`gateReady: true`、`contentComplete: true`、`missing: []`。
+- 本会话在自动 capsule 代码生效后执行过一次真实 `compress`（成功折叠一个块）；该次作为 live 放行证据，但没有逐项记录刷新前后的 sidecar 文件。
+
+未验证：
+
+- **Windows 重启后的 0.9.1 持久化**：JSON 侧车有 fresh-harness 读取测试，但没有真实结束 DSH 进程再启动后读取。
+- **自动刷新写侧车失败的真实故障注入**：temp+rename 的失败分支只做了代码审阅，没有用文件占用/只读目录制造 rename 失败。
+- **真实设置页点击保存**：没有在 DSH 设置页实际点击并观察下一次 guard 调用。
+- **浏览器渲染**：没有用真实浏览器核对设置页视觉。
 
 ## 0.9.0
 

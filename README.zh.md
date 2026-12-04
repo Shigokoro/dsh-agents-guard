@@ -49,9 +49,9 @@
 - `memoryTextMax`: 单条 `agents_memory` 提炼记忆的长度上限，默认 600，范围 100–2000。
 - `recallGate` / `recordGate`：回忆优先与记录优先闸门（默认 true）。只读工具与只读 `run_code` 不受记录闸门阻断。
 - `indexGate`：索引完整性门控（默认 false）；压缩前需 `agents_index action=audit` 状态 pass 或 warn（`incomplete` 拒绝）。
-- `continuityGate`：接续门控（默认 true）；缺失、过期或不完整的接续卡会先由宿主投影生成自动接续卡（`authority=host-auto`），压缩不会被锁死；达到 `compressPressureRatio` 时同样允许宿主投影兜底。
+- `continuityGate`：接续门控（默认 true）；缺失、过期或不完整的接续卡会先由宿主投影生成自动接续卡（`authority=host-auto`），压缩不会被锁死；达到 `compressPressureRatio` 时同样允许宿主投影兜底。状态区分 `gateReady` 与 `contentComplete`：没有记录目标（goal）时仍可放行压缩，但会标为内容不完整并给出 `missing: ["goal"]`。
 - `continuityMaxChars`：接续卡/接续文件上限，默认 1600，范围 300–4000。
-- `continuityFile` / `writeContinuity`：独立接续文件名（默认 `AGENT_CONTINUITY.md`）与是否写入；写入内容不含原始推理或 transcript。
+- `continuityFile` / `writeContinuity`：独立接续文件名（默认 `AGENT_CONTINUITY.md`）与是否写入 Markdown；`AGENT_CONTINUITY.json` 侧车在每次手动保存和自动刷新时都会写入，因此关闭 Markdown 也能在重载后恢复。所有接续文本（step/next/note 与列表）在返回、Markdown、JSON 之前都会脱敏；两者都不含原始推理或 transcript。
 - `reasoningGate` / `reasoningTools` / `reasoningVerifyTools`：思考疑问闸门。
 - `reasoningRiskGate` / `semanticReview` / `riskReviewFailure` / `writeReasoningState`：推理风险闸门、一次性独立审查及其失败策略、推理状态文件。
 - `loopThreshold` / `toolRepeatThreshold` / `recentMemoryMax` / `maxReasoningQuestions`：循环与重复调用阈值、近期记忆条数、单轮疑问上限。

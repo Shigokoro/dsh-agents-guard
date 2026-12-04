@@ -1,8 +1,14 @@
 import assert from 'node:assert/strict';
 import fsp from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { apply } from '../lib/index.mjs';
 import { emptyReasoningState, emptyState } from '../lib/core.mjs';
+
+async function removeTestRoot(root) {
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  await fsp.rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+}
 
 function makeState() {
   const state = emptyState({ cwd: 'C:/work' });
@@ -50,13 +56,14 @@ function makeWorkspaceFiles() {
   };
 }
 
-function harness({ pressureTokens, contextWindow, state, reasoningState, agent, fileService, sessionId = 's1' }) {
+function harness({ pressureTokens, contextWindow, state, reasoningState, agent, fileService, sessionId = 's1', cwd = 'C:/work' }) {
   let guard;
   let readBytes = 0;
   const registered = {};
   const handlers = {};
-  const session = { id: sessionId, header: { cwd: 'C:/work' } };
-  const riskState = reasoningState || emptyReasoningState({ id: sessionId, cwd: 'C:/work' });
+  const sections = [];
+  const session = { id: sessionId, header: { cwd } };
+  const riskState = reasoningState || emptyReasoningState({ id: sessionId, cwd });
   const baseFiles = fileService === undefined ? makeWorkspaceFiles() : fileService;
   const files = baseFiles ? Object.assign({}, baseFiles, {
     async readBytes(scope, target, options) {
@@ -90,10 +97,10 @@ function harness({ pressureTokens, contextWindow, state, reasoningState, agent, 
       get() { return agent; },
       turnBoundaryOf() { return { lastTurn: 1 }; },
     },
-    systemPrompt: { section() {} },
+    systemPrompt: { section(section) { sections.push(section); } },
     on(name, handler) { handlers[name] = handler; },
   };
-  return { ctx, getGuard() { return guard; }, getTools() { return registered; }, getHandlers() { return handlers; }, getSession() { return session; }, getReadBytes() { return readBytes; } };
+  return { ctx, getGuard() { return guard; }, getTools() { return registered; }, getHandlers() { return handlers; }, getSections() { return sections; }, getSession() { return session; }, getReadBytes() { return readBytes; } };
 }
 
 const execution = { name: 'compress', agent: { id: 's1' }, arguments: {} };
@@ -234,18 +241,24 @@ assert.ok(liveHarness.getGuard()({ name: 'write', agent: { id: 's1' }, arguments
 
 // Continuity: threshold reminder, handoff tool, and step plan.
 {
+  const root = await fsp.mkdtemp(path.join(os.tmpdir(), 'guard-continuity-'));
   const state = makeState();
+  state.cwd = root;
   const notices = [];
   h = harness({
     pressureTokens: 80000,
     contextWindow: 100000,
     state,
+    cwd: root,
     agent: { inject(payload) { notices.push(payload && payload.content && payload.content[0] && payload.content[0].text || ''); } },
   });
   await apply(h.ctx, { continuityGate: true, writeContinuity: false });
   const eventHandler = h.getHandlers()['session/event'];
   eventHandler(h.getSession(), { type: 'assistant/message', data: { turn: 1 } });
-  assert.ok(notices.some((text) => /context pressure/.test(text) && /agents_handoff/.test(text)), '80% pressure must inject the continuity protocol');
+  const notice = notices.find((text) => /context pressure/.test(text) && /agents_handoff/.test(text));
+  assert.ok(notice, 'pressure above the configured threshold must inject the continuity protocol');
+  assert.match(notice, /75% threshold/, 'the reminder must use the effective threshold, not a hardcoded 80%');
+  assert.doesNotMatch(notice, /80%|Keep task scope|active change invariants|recovery baseline/, 'the reminder must not describe removed workflow state');
   const count = notices.length;
   eventHandler(h.getSession(), { type: 'assistant/message', data: { turn: 1 } });
   assert.equal(notices.length, count, 'the same turn must not be spammed');
@@ -259,6 +272,7 @@ assert.ok(liveHarness.getGuard()({ name: 'write', agent: { id: 's1' }, arguments
   const cleared = await tools.agents_handoff.execute({ action: 'clear' }, { agent: { id: 's1' } });
   assert.equal(cleared.ok, true);
   assert.equal((await tools.agents_handoff.execute({ action: 'status' }, { agent: { id: 's1' } })).status, 'missing');
+  await removeTestRoot(root);
 }
 
 // A7: the on-disk index must feed the card of a restarted process.
@@ -355,7 +369,7 @@ assert.ok(liveHarness.getGuard()({ name: 'write', agent: { id: 's1' }, arguments
   assert.deepEqual(entries.filter((name) => name.includes('.tmp-')), [], 'a failed write must clean up its temp file');
   const stillDir = await fsp.stat(indexPath);
   assert.equal(stillDir.isDirectory(), true, 'a failed atomic write must not leave a partial file behind');
-  await fsp.rm(root, { recursive: true, force: true });
+  await removeTestRoot(root);
 }
 
 // 0.8.11: ending a session drops every per-session runtime cache.
@@ -454,10 +468,12 @@ assert.ok(liveHarness.getGuard()({ name: 'write', agent: { id: 's1' }, arguments
   for (const name of ['agents_task', 'agents_evidence', 'agents_change', 'agents_check', 'agents_recovery']) {
     assert.equal(hGone.getTools()[name], undefined, name + ' must not be registered');
   }
+  const root = await fsp.mkdtemp(path.join(os.tmpdir(), 'guard-auto-legacy-'));
   const staleState = makeState();
+  staleState.cwd = root;
   staleState.lastUserSeq = 9;
   staleState.continuity = { status: 'stale', next: 'old step', lastUserSeq: 1, savedSeq: 1 };
-  const hAuto = harness({ pressureTokens: 10000, contextWindow: 100000, state: staleState, sessionId: 's-auto' });
+  const hAuto = harness({ pressureTokens: 10000, contextWindow: 100000, state: staleState, sessionId: 's-auto', cwd: root });
   await apply(hAuto.ctx, { continuityGate: true, writeContinuity: false, compressPressureRatio: 0.75 });
   const verdict = hAuto.getGuard()({ name: 'compress', agent: { id: 's-auto' }, arguments: {} });
   assert.ok(!verdict || !/continuityGate/.test(String(verdict.reason || '')), 'a stale handoff must be auto-refreshed instead of blocking compression');
@@ -465,5 +481,99 @@ assert.ok(liveHarness.getGuard()({ name: 'write', agent: { id: 's1' }, arguments
   assert.equal(after.status, 'ready', 'auto refresh must persist a ready handoff');
   assert.equal(after.authority, 'host-auto', 'auto refresh must be labelled host-auto');
   assert.equal(after.lastUserSeq, 9, 'auto refresh must cover the latest user message');
+  await removeTestRoot(root);
 }
+
+// 0.9.1: auto refresh persists the JSON sidecar even when the Markdown switch is
+// off, redacts before either file sees a token, and reports gate readiness
+// separately from content completeness.
+{
+  const root = await fsp.mkdtemp(path.join(os.tmpdir(), 'guard-091-auto-'));
+  const token = 'github_pat_' + 'C'.repeat(24);
+  const state = emptyState({ cwd: root });
+  state.lastUserSeq = 9;
+  state.lastUserText = 'use ' + token;
+  state.lastTurn = 1;
+  state.requirements = [];
+  state.continuity = { status: 'stale', next: 'old step', lastUserSeq: 1, savedSeq: 1 };
+  const hAuto = harness({ pressureTokens: 10000, contextWindow: 100000, state, sessionId: 's-auto-file', cwd: root });
+  await apply(hAuto.ctx, { continuityGate: true, writeContinuity: false, compressPressureRatio: 0.75 });
+  const verdict = hAuto.getGuard()({ name: 'compress', agent: { id: 's-auto-file' }, arguments: {} });
+  assert.ok(!verdict || !/continuityGate/.test(String(verdict.reason || '')), 'auto refresh must unblock compress');
+  const payload = JSON.parse(await fsp.readFile(path.join(root, 'AGENT_CONTINUITY.json'), 'utf8'));
+  assert.equal(payload.cleared, false);
+  assert.equal(payload.continuity.authority, 'host-auto');
+  assert.equal(payload.continuity.next.includes(token), false, 'the sidecar must not contain the raw token');
+  assert.match(payload.continuity.next, /\[REDACTED_GITHUB_PAT\]/);
+  let markdownExists = true;
+  try { await fsp.stat(path.join(root, 'AGENT_CONTINUITY.md')); } catch { markdownExists = false; }
+  assert.equal(markdownExists, false, 'writeContinuity=false must skip Markdown but still write JSON');
+  const status = await hAuto.getTools().agents_handoff.execute({ action: 'status' }, { agent: { id: 's-auto-file' } });
+  assert.equal(status.gateReady, true, 'a next step makes the gate ready');
+  assert.equal(status.contentComplete, false, 'a missing goal must not be called complete');
+  assert.deepEqual(status.missing, ['goal']);
+  const reloadState = emptyState({ cwd: root });
+  const reload = harness({ pressureTokens: 10000, contextWindow: 100000, state: reloadState, sessionId: 's-auto-reload', cwd: root });
+  await apply(reload.ctx, { continuityGate: true, writeContinuity: false });
+  const reloadStatus = await reload.getTools().agents_handoff.execute({ action: 'status' }, { agent: { id: 's-auto-reload' } });
+  assert.equal(reloadStatus.status, 'ready', 'a fresh process must recover the auto capsule from the JSON sidecar');
+  assert.equal(reloadStatus.source, 'persisted', 'the recovered capsule must be attributed to the persisted sidecar');
+  await removeTestRoot(root);
+}
+{
+  const root = await fsp.mkdtemp(path.join(os.tmpdir(), 'guard-091-md-'));
+  const token = 'github_pat_' + 'D'.repeat(24);
+  const state = emptyState({ cwd: root });
+  state.lastUserSeq = 5;
+  state.lastUserText = 'use ' + token;
+  state.lastTurn = 1;
+  state.requirements = [{ seq: 5, turn: 1, text: 'ship it', correction: false, authority: 'user-stated' }];
+  state.continuity = { status: 'stale', next: 'old step', lastUserSeq: 1, savedSeq: 1 };
+  const h = harness({ pressureTokens: 10000, contextWindow: 100000, state, sessionId: 's-auto-md', cwd: root });
+  await apply(h.ctx, { continuityGate: true, writeContinuity: true, compressPressureRatio: 0.75 });
+  h.getGuard()({ name: 'compress', agent: { id: 's-auto-md' }, arguments: {} });
+  let markdown = '';
+  for (let i = 0; i < 100; i += 1) {
+    try { markdown = await fsp.readFile(path.join(root, 'AGENT_CONTINUITY.md'), 'utf8'); break; } catch { await new Promise((resolve) => setTimeout(resolve, 20)); }
+  }
+  assert.match(markdown, /\[REDACTED_GITHUB_PAT\]/, 'the Markdown capsule must be redacted');
+  assert.equal(markdown.includes(token), false, 'the Markdown capsule must not contain the raw token');
+  assert.doesNotMatch(markdown, /内容不完整/, 'a capsule with a goal and a next step is complete');
+  await removeTestRoot(root);
+}
+{
+  const root = await fsp.mkdtemp(path.join(os.tmpdir(), 'guard-091-manual-'));
+  const token = 'github_pat_' + 'E'.repeat(24);
+  const state = emptyState({ cwd: root });
+  state.lastUserSeq = 3;
+  state.requirements = [{ seq: 3, turn: 1, text: 'ship it', correction: false, authority: 'user-stated' }];
+  const h = harness({ pressureTokens: 10000, contextWindow: 100000, state, sessionId: 's-manual', cwd: root });
+  await apply(h.ctx, { writeContinuity: false });
+  const tools = h.getTools();
+  const saved = await tools.agents_handoff.execute({ action: 'save', step: 'step ' + token, next: 'next ' + token, note: token }, { agent: { id: 's-manual' } });
+  assert.equal(saved.ok, true);
+  assert.equal(saved.continuity.next.includes(token), false, 'the save response must not echo the raw token');
+  const payload = JSON.parse(await fsp.readFile(path.join(root, 'AGENT_CONTINUITY.json'), 'utf8'));
+  assert.match(payload.continuity.next, /\[REDACTED_GITHUB_PAT\]/);
+  let markdownExists = true;
+  try { await fsp.stat(path.join(root, 'AGENT_CONTINUITY.md')); } catch { markdownExists = false; }
+  assert.equal(markdownExists, false, 'manual save must honor writeContinuity=false for Markdown');
+  await tools.agents_handoff.execute({ action: 'clear' }, { agent: { id: 's-manual' } });
+  const cleared = JSON.parse(await fsp.readFile(path.join(root, 'AGENT_CONTINUITY.json'), 'utf8'));
+  assert.equal(cleared.cleared, true, 'clear must persist the cleared marker to JSON');
+  assert.equal(cleared.continuity, null);
+  await removeTestRoot(root);
+}
+{
+  const state = makeState();
+  const h = harness({ pressureTokens: 10000, contextWindow: 100000, state });
+  await apply(h.ctx, { compressPressureRatio: 0.7 });
+  const continuity = h.getSections().find((section) => section.name === 'agents-guard-continuity');
+  assert.ok(continuity, 'the continuity system prompt must be registered');
+  assert.match(continuity.text, /70%/, 'the system prompt must use the effective threshold');
+  assert.doesNotMatch(continuity.text, /80%|task scope|active change|recovery baseline/, 'the system prompt must not describe removed workflow state');
+  const description = h.getTools().agents_handoff.description;
+  assert.doesNotMatch(description, /task\/authorization|checks\/recovery|80%/, 'the tool description must not describe removed workflow state');
+}
+
 console.log('guard tests passed');

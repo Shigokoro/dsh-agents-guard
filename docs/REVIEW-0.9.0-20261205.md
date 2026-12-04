@@ -5,6 +5,10 @@
 提交：本地 `main`，未 push
 范围：移除 workflow 组 + 压缩前 stale handoff 自动 host capsule
 
+> **0.9.1 追补（2026-12-05）**：0.9.0 的实际行为与本文有两处不符，0.9.1 已修复。
+> 1) 自动刷新只写了 Markdown，没有写 `AGENT_CONTINUITY.json` 侧车；1.2 第 2 条「与侧车…（writeContinuity 开启时）」在 0.9.0 不成立。
+> 2) 自动/手动 handoff 的 `step`/`next`/`note` 未脱敏；`ready` 也可能缺少 goal。0.9.1 改为侧车始终写、全字段脱敏、`gateReady`/`contentComplete` 分离。详见 `docs/REVIEW-0.9.1-20261205.md`。
+
 ## 1. 变更内容
 
 ### 1.1 删除整个 workflow 组
@@ -19,7 +23,7 @@
 ### 1.2 stale handoff 自动 capsule
 
 - `lib/core.mjs` 新增 `autoHandoff(state, rawConfig)`：从最新用户消息、未决疑问、最近要求与已改文件生成 `next`/preserve，`authority: "host-auto"`、`auto: true`，risks 明确写「由宿主在压缩时自动生成，未经模型蒸馏」。
-- `lib/index.mjs` 的 compress 守卫在 `decideContinuity` 之前检查状态；非 ready 时写入 liveHandoffs、`state.continuity` 与侧车 `AGENT_CONTINUITY.json`（`writeContinuity` 开启时），再走原门控。
+- `lib/index.mjs` 的 compress 守卫在 `decideContinuity` 之前检查状态；非 ready 时写入 liveHandoffs、`state.continuity` 与 Markdown（`writeContinuity` 开启时），再走原门控。**0.9.0 实际未写 `AGENT_CONTINUITY.json` 侧车，0.9.1 修复。**
 - 结果：过期/缺失/不完整接续不再把压缩锁死；pressure 兜底仍保留，二者不冲突。
 
 ### 1.3 文档与版本

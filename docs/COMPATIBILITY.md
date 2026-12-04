@@ -18,7 +18,7 @@
 | `llm` 服务 | 否 | 独立风险审查跳过（记录 warning）；`riskReviewFailure` 默认 `allow`，不会因此自锁 | 审查是辅助能力 |
 | `ask_user_question` / `ask_user` | 否 | 无法用提问卡时用普通文本提问；用户回复仍可解除被提问的疑问 | 系统提示已说明 fallback |
 | Markdown 索引写入 | 否 | `writeIndex=false` 时只保留运行时投影；`agents_index` 仍可读投影/卡片 | 文件是持久化辅助 |
-| `AGENT_CONTINUITY.md` 写入 | 否 | `writeContinuity=false` 不写文件；接续卡/投影仍存在 | 文件是人工可读副本 |
+| `AGENT_CONTINUITY.md` 写入 | 否 | `writeContinuity=false` 不写 Markdown；`AGENT_CONTINUITY.json` 侧车仍写（手动保存与自动刷新）；接续卡/投影仍存在 | Markdown 是人工可读副本，JSON 是重载恢复来源 |
 
 ## 2. 不使用上下文压缩插件时
 

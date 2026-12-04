@@ -24,6 +24,8 @@ import {
   decideContinuity,
   buildContinuity,
   continuityStatus,
+  continuityReport,
+  autoHandoff,
   handoffRecordProblem,
   handoffEntryFrom,
   auditIndex,
@@ -907,7 +909,7 @@ assert.equal(GUARD_BUILD, packageVersion, 'GUARD_BUILD must match package.json s
   assert.equal(cardMarkCovers({ turn: 9, seq: 740 }, 1405), false);
 }
 
-// Continuity handoff: host capsule, stale binding, and the 80% fallback.
+// Continuity handoff: host capsule, stale binding, and the 75% fallback.
 {
   const base = emptyState({ cwd: 'G:/work' });
   assert.match(handoffRecordProblem({ next: '' }), /next step/);
@@ -950,6 +952,36 @@ assert.equal(decideIndexGate({ state: base, toolName: 'write', config: { indexGa
   ledger = reduceEvent(ledger, { type: 'tool/call', seq: 4, data: { callId: 'c1', name: 'compress', arguments: '{}' } });
   assert.equal(ledger.continuity.compressedSeq, 4, 'compression sequence must be recorded');
 }
+
+// 0.9.1: auto and manual handoff text is redacted, and gate readiness is not
+// reported as content completeness when the capsule still lacks a goal.
+{
+  const token = 'github_pat_' + 'A'.repeat(24);
+  const base = emptyState({ cwd: 'G:/work' });
+  base.lastUserSeq = 7;
+  base.lastUserText = 'use ' + token;
+  base.requirements = [];
+  const auto = autoHandoff(base, {});
+  assert.equal(auto.next.includes(token), false, 'auto next must not leak a token');
+  assert.match(auto.next, /\[REDACTED_GITHUB_PAT\]/);
+  const manual = handoffEntryFrom({ step: 'step ' + token, next: 'next ' + token, note: token }, 7, base);
+  for (const value of [manual.step, manual.next, manual.note]) {
+    assert.equal(value.includes(token), false, 'manual handoff fields must be redacted');
+  }
+  const emptyReport = continuityReport(Object.assign({}, base, { continuity: auto }));
+  assert.equal(emptyReport.gateReady, true, 'a next step is enough for the gate');
+  assert.equal(emptyReport.contentComplete, false, 'missing goal must not be reported as complete');
+  assert.deepEqual(emptyReport.missing, ['goal']);
+  assert.match(buildContinuity(Object.assign({}, base, { continuity: auto }), {}).text, /内容不完整（缺 goal）/);
+  const leaky = Object.assign({}, base, { requirements: [{ seq: 1, text: 'requirement ' + token }], continuity: auto });
+  assert.equal(buildContinuity(leaky, {}).text.includes(token), false, 'the rendered capsule must redact projected requirements too');
+  const withGoal = Object.assign({}, base, { requirements: [{ seq: 1, text: 'ship it' }], continuity: auto });
+  const fullReport = continuityReport(withGoal);
+  assert.equal(fullReport.contentComplete, true);
+  assert.deepEqual(fullReport.missing, []);
+  assert.equal(buildContinuity(withGoal, {}).contentComplete, true);
+}
+
 const handoffCall = safeRunCodeCall('return await tools.agents_handoff({action:"save",step:"S1",next:"S2"});');
 assert.equal(handoffCall && handoffCall.name, "agents_handoff", "a single agents_handoff call must be recognized inside run_code");
 
